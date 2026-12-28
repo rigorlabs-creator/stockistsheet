@@ -348,15 +348,11 @@ export function buildSamplePhotoMap(): Map<string, string> {
 export async function ensurePdfCompatibleImage(
   dataUrl: string,
   targetSize = 320
-): Promise<{ dataUrl: string; format: 'PNG' | 'JPEG' } | null> {
+): Promise<{ dataUrl: string; format: 'JPEG' } | null> {
+  if (dataUrl.startsWith('data:image/jpeg;base64,')) return { dataUrl, format: 'JPEG' };
   if (typeof document === 'undefined' || typeof Image === 'undefined') {
-    if (dataUrl.startsWith('data:image/png')) return { dataUrl, format: 'PNG' };
-    if (dataUrl.startsWith('data:image/jpeg')) return { dataUrl, format: 'JPEG' };
     return null;
   }
-
-  if (dataUrl.startsWith('data:image/jpeg')) return { dataUrl, format: 'JPEG' };
-  if (dataUrl.startsWith('data:image/png')) return { dataUrl, format: 'PNG' };
 
   return new Promise((resolve) => {
     const img = new Image();
@@ -376,8 +372,8 @@ export async function ensurePdfCompatibleImage(
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const pngUrl = canvas.toDataURL('image/png');
-        resolve({ dataUrl: pngUrl, format: 'PNG' });
+        const jpegUrl = canvas.toDataURL('image/jpeg', 0.9);
+        resolve({ dataUrl: jpegUrl, format: 'JPEG' });
       } catch {
         resolve(null);
       }

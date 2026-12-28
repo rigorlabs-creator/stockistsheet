@@ -155,11 +155,13 @@ describe('Margin Engine — 8 Reconciled SKUs × 4 Channels & Guardrails (AC-F1,
     const bal = SAMPLE_SKUS.find((s) => s.sku === 'ACA-BAL-06')!;
     const inc = SAMPLE_SKUS.find((s) => s.sku === 'ACA-INC-08')!;
 
+    // Direct Invoice: all 8 SKUs are Healthy (>= 40%)
     for (const sku of SAMPLE_SKUS) {
       const dm = computeSkuMetrics(sku, presets.direct_invoice, DEFAULT_GUARDRAILS);
       expect(dm.status).toBe('healthy');
     }
 
+    // Reorder & Referral cross-checks from RIG-15 §5.2
     const cndReorder = computeSkuMetrics(cnd, presets.marketplace_reorder, DEFAULT_GUARDRAILS);
     expect(cndReorder.channelNetProfitPerUnit).toBeCloseTo(8.19, 2);
     expect(cndReorder.channelNetMarginPct!).toBeCloseTo(51.2, 1);
@@ -297,6 +299,7 @@ describe('HARD COGS-STRIPPING DATA ISOLATION (C2-C5, C2-C10)', () => {
         expect(pdfText.startsWith('%PDF-')).toBe(true);
         expect(pdfText).toContain('SENT-001');
         expect(pdfText).toContain('Ordering & Wholesale Information');
+        // Pro PDF omits StockistSheet attribution footer
         expect(pdfText).not.toContain(FREE_TIER_ATTRIBUTION_FOOTER);
 
         for (const token of sentinels) {
@@ -320,7 +323,7 @@ describe('HARD COGS-STRIPPING DATA ISOLATION (C2-C5, C2-C10)', () => {
       paperSize: 'letter',
     });
     const freePdfText = new TextDecoder('latin1').decode(freePdfBytes);
-    expect(freePdfText).toContain(FREE_TIER_ATTRIBUTION_FOOTER);
+    expect(freePdfText).toContain('Formatted with StockistSheet \\227 stockistsheet.rigorlabs.dev');
     expect(freePdfText).toContain('ACA-BAL-06');
     expect(freePdfText).not.toContain('ACA-ACC-07');
     expect(freePdfText).not.toContain('ACA-INC-08');
@@ -336,7 +339,8 @@ describe('HARD COGS-STRIPPING DATA ISOLATION (C2-C5, C2-C10)', () => {
       paperSize: 'a4',
     });
     const proPdfText = new TextDecoder('latin1').decode(proPdfBytes);
-    expect(proPdfText).not.toContain(FREE_TIER_ATTRIBUTION_FOOTER);
+    expect(proPdfText).not.toContain('Formatted with StockistSheet');
+    expect(proPdfText).not.toContain('stockistsheet.rigorlabs.dev');
     expect(proPdfText).toContain('ACA-ACC-07');
     expect(proPdfText).toContain('ACA-INC-08');
   });
@@ -430,6 +434,7 @@ describe('CSV Importer — Shopify, Etsy & Generic Wholesale Auto-Detection (AC-
     expect(res.validRows[0].sku.unitCogs).toBe(6.5);
     expect(res.validRows[0].sku.photoId).toBeNull();
 
+    // Carried forward Title on second variant row
     expect(res.validRows[1].sku.name).toBe('Cedar Candle');
     expect(res.validRows[1].sku.variant).toBe('16 oz / Clear');
     expect(res.validRows[1].sku.wholesalePrice).toBe(24);
@@ -469,6 +474,7 @@ describe('CSV Importer — Shopify, Etsy & Generic Wholesale Auto-Detection (AC-
     expect(res.validRows[0].sku.casePackQty).toBe(6);
     expect(res.validRows[0].sku.moq).toBe(12);
 
+    // Invalid "TBD" coerced safely to 0 with flag, no NaN
     expect(res.validRows[1].sku.wholesalePrice).toBe(0);
     expect(res.validRows[1].flags).toContain('Review price/COGS');
   });
