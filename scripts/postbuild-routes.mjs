@@ -23,7 +23,7 @@ const routes = [
     slug: 'licenses',
     title: 'Open-Source Licenses — StockistSheet',
     description:
-      'Permissive open-source software (MIT, Apache-2.0, BSD, ISC) and font (SIL OFL 1.1) license attributions for StockistSheet by RigorLabs.',
+      'Permissive open-source build and test toolchain license attributions (MIT, Apache-2.0, BSD-3-Clause, ISC) and Standard-14 PDF typography details for StockistSheet by RigorLabs.',
     canonical: 'https://stockistsheet.rigorlabs.dev/licenses',
   },
 ];

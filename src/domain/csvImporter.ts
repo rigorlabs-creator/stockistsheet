@@ -110,6 +110,32 @@ export function detectCsvFormat(headers: string[]): CsvImportFormat {
   if (lower.has('handle') && (lower.has('title') || lower.has('variant sku')) && lower.has('variant price')) {
     return 'shopify';
   }
+  const hasExplicitWholesale = Boolean(
+    findHeader(headers, [
+      'wholesale_price',
+      'wholesale',
+      'wsp',
+      'trade_price',
+      'wholesale price',
+      'unit_cogs',
+      'cogs',
+      'unit_cost',
+      'landed_cost',
+      'case_pack',
+      'case_pack_qty',
+      'pack_size',
+      'case_qty',
+      'moq',
+      'min_order_qty',
+      'minimum_order',
+      'min_qty',
+    ])
+  );
+  const hasName = Boolean(findHeader(headers, ['name', 'product_name', 'title', 'product', 'item', 'product name']));
+  const hasSku = Boolean(findHeader(headers, ['sku', 'item_code', 'product_code', 'style', 'code']));
+  if (hasExplicitWholesale && (hasName || hasSku)) {
+    return 'generic';
+  }
   if (
     lower.has('title') &&
     lower.has('price') &&
@@ -117,12 +143,7 @@ export function detectCsvFormat(headers: string[]): CsvImportFormat {
   ) {
     return 'etsy';
   }
-  const hasWholesale = Boolean(
-    findHeader(headers, ['wholesale_price', 'wholesale', 'wsp', 'trade_price', 'wholesale price'])
-  );
-  const hasName = Boolean(findHeader(headers, ['name', 'product_name', 'title', 'product', 'item']));
-  const hasSku = Boolean(findHeader(headers, ['sku', 'item_code', 'product_code', 'style', 'code']));
-  if ((hasWholesale && hasName) || (hasSku && hasName)) {
+  if (hasSku && hasName) {
     return 'generic';
   }
   return 'custom';

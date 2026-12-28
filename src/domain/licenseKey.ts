@@ -16,6 +16,20 @@ export function computeLicenseChecksum(g1: string, g2: string): string {
   return [15, 10, 5, 0].map((shift) => LICENSE_ALPHABET[(mixed >>> shift) & 0x1f]).join('');
 }
 
+export function hasAmbiguousLicenseChars(raw: string): boolean {
+  const normalized = raw.trim().toUpperCase().replace(/\s+/g, '');
+  if (!normalized) return false;
+  if (/^STKS-PR(?:01|OI|0I)-/.test(normalized)) return true;
+  const parts = normalized.split('-');
+  if (parts.length >= 3 && parts[0] === 'STKS') {
+    const prefixGroup = parts[1] ?? '';
+    if (prefixGroup !== 'PRO1' && /^PR[0O][1I]$/.test(prefixGroup)) return true;
+    const keyGroups = parts.slice(2).join('');
+    if (/[0O1I]/.test(keyGroups)) return true;
+  }
+  return false;
+}
+
 export function validateProLicenseKey(raw: string): { valid: boolean; normalized: string } {
   const normalized = raw.trim().toUpperCase().replace(/\s+/g, '');
   const match = LICENSE_RE.exec(normalized);

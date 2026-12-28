@@ -43,7 +43,7 @@ export function renderGlobalFooterHtml(): string {
 }
 
 function wrapLegalShell(title: string, bodyHtml: string): string {
-  return `<main class="legal-shell">
+  return `<main id="studio-workspace" class="legal-shell">
     <button type="button" class="btn btn-outline btn-sm" data-nav="/" style="margin-bottom:16px;">← Back to StockistSheet Studio</button>
     <article class="legal-article">
       <h1>${escHtml(title)}</h1>
@@ -136,7 +136,8 @@ export function renderPrivacyPageHtml(justCleared: boolean): string {
 
     <h2>2. Cookies, Advertising &amp; Analytics</h2>
     <ul>
-      <li><strong>No Advertising Cookies or Trackers:</strong> StockistSheet does <strong>not</strong> set advertising cookies, cross-site tracking cookies, or third-party behavioral analytics scripts, and makes zero requests to external font CDNs.</li>
+      <li><strong>No Advertising Cookies, Ad Pixels, or Cross-Site Trackers:</strong> StockistSheet does <strong>not</strong> set advertising cookies, cross-site tracking cookies, ad pixels, or third-party advertising/behavioral tracking scripts, and makes zero requests to external font CDNs.</li>
+      <li><strong>Cookie-Free Cloudflare Web Analytics:</strong> Because StockistSheet is served on RigorLabs&apos; shared Cloudflare Pages domain (<code>rigorlabs.dev</code>), Cloudflare&apos;s edge serves <strong>Cloudflare Web Analytics</strong> (<code>static.cloudflareinsights.com/beacon.min.js</code>) on HTML routes to measure privacy-first, cookie-free, aggregated pageview counts and Core Web Vitals performance telemetry. Cloudflare Web Analytics sets <strong>zero</strong> cookies, does <strong>not</strong> track users across sites, and never accesses or collects your SKU catalogs, Unit COGS, wholesale/MSRP prices, margins, ordering info, or local photos stored in your browser.</li>
       <li><strong>No PDF Tracking Pixels:</strong> Exported PDF line sheets (both Free and Pro) contain <strong>zero</strong> embedded tracking pixels, hidden telemetry, or beacon URLs.</li>
     </ul>
 
