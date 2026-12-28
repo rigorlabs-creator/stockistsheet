@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>StockistSheet — Wholesale Margin &amp; PDF Line Sheet Studio</title>
+    <meta
+      name="description"
+      content="Simulate wholesale margins &amp; marketplace fees, then export buyer-safe PDF line sheets with COGS automatically stripped. 100% browser-local. Free to try."
+    />
+    <link rel="canonical" href="https://stockistsheet.rigorlabs.dev/" />
+    <meta name="robots" content="index, follow" />
+
+    <!-- OpenGraph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="StockistSheet" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:url" content="https://stockistsheet.rigorlabs.dev/" />
+    <meta property="og:title" content="StockistSheet — Wholesale Margin &amp; PDF Line Sheet Studio" />
+    <meta
+      property="og:description"
+      content="Audit landed COGS, 50% keystone benchmarks, and editable marketplace fees—then export buyer-safe US Letter or A4 PDF line sheets with private COGS stripped."
+    />
+    <meta property="og:image" content="https://stockistsheet.rigorlabs.dev/og-image.svg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="StockistSheet browser-local wholesale margin simulator and boutique PDF line sheet studio"
+    />
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="StockistSheet — Wholesale Margin &amp; PDF Line Sheet Studio" />
+    <meta
+      name="twitter:description"
+      content="Browser-local wholesale margin calculator &amp; instant boutique PDF line sheet maker. Private COGS automatically stripped from buyer exports."
+    />
+    <meta name="twitter:image" content="https://stockistsheet.rigorlabs.dev/og-image.svg" />
+    <meta
+      name="twitter:image:alt"
+      content="StockistSheet browser-local wholesale margin simulator and boutique PDF line sheet studio"
+    />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "SoftwareApplication",
+            "name": "StockistSheet",
+            "applicationCategory": "BusinessApplication",
+            "operatingSystem": "Web Browser",
+            "url": "https://stockistsheet.rigorlabs.dev/",
+            "description": "100% browser-local wholesale margin simulator and instant boutique PDF line sheet studio. Audit landed COGS, 50% retailer keystone margins, and editable marketplace fees, then export buyer-safe US Letter or A4 PDF line sheets with private COGS automatically stripped.",
+            "publisher": {
+              "@type": "Organization",
+              "name": "RigorLabs",
+              "url": "https://stockistsheet.rigorlabs.dev/",
+              "email": "support@rigorlabs.dev"
+            },
+            "featureList": [
+              "100% browser-local storage via IndexedDB and localStorage with zero server uploads",
+              "Real-time wholesale margin, 50% keystone benchmark, and editable marketplace fee simulator",
+              "Strict allow-list buyer-safe PDF line sheet export that automatically strips private COGS and maker margins",
+              "Print-calibrated US Letter and A4 boutique PDF line sheet themes",
+              "Matching Buyer Order Form CSV export and local Shopify/Etsy CSV import (Pro Studio)"
+            ],
+            "offers": [
+              {
+                "@type": "Offer",
+                "name": "StockistSheet Free Tier",
+                "price": "0",
+                "priceCurrency": "USD",
+                "availability": "https://schema.org/InStock",
+                "description": "Unlimited wholesale margin simulations plus buyer-safe PDF line sheet exports for up to 6 SKUs on the Minimal Editorial theme with a subtle tool footer."
+              },
+              {
+                "@type": "Offer",
+                "name": "StockistSheet Pro Studio (One-Time Purchase)",
+                "price": "29.00",
+                "priceCurrency": "USD",
+                "availability": "https://schema.org/PreOrder",
+                "description": "One-time payment (not a subscription) unlocking unlimited SKUs, unbranded PDF line sheets, all 3 boutique themes, local Shopify/Etsy CSV import, and matching Buyer Order Form CSV export."
+              }
+            ]
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "What is wholesale keystone pricing, and why do retail boutiques expect a 50% margin?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Keystone pricing is a standard retail pricing benchmark where the manufacturer's suggested retail price (MSRP) is set to twice the wholesale price (MSRP = 2 × Wholesale), giving the retail boutique a 50% gross margin before store overhead. Independent boutiques rely on keystone margins to cover rent, staff, and shipping, so StockistSheet flags any SKU below a 50% retailer margin before you pitch buyers."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How do Faire commissions and payout fees affect my actual wholesale profit margin?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Wholesale marketplaces often charge commission fees (for example, 15% plus a $10 new-customer order fee on many North American Faire opening orders, or 15% on reorders) alongside payout processing fees, while direct referrals or direct boutique invoices typically carry 0% marketplace commission. Because those fees come out of your wholesale price, StockistSheet lets you edit each channel preset and instantly see your net margin, net profit per unit, and the minimum safe wholesale price required to stay profitable. Always verify your current rates directly with your marketplace or payment processor."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Why must Unit COGS and maker margins be stripped from buyer-facing PDF line sheets?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Sharing your internal Unit COGS, raw-material costs, or maker profit margins with a retail buyer exposes sensitive cost structure and weakens your pricing negotiations. StockistSheet builds buyer-facing PDF line sheets and Buyer Order Form CSVs from a strict buyer-only field allow-list so private COGS and margin figures are excluded automatically—not merely hidden with CSS. Your full cost breakdown is kept separate in a clearly labeled internal-only audit CSV."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Should I format my wholesale line sheet in US Letter or A4?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Use US Letter (8.5 × 11 in) when pitching boutiques and trade-show buyers in the United States, Canada, and Mexico, and switch to A4 (210 × 297 mm) for retail stockists in the UK, Europe, Australia, and most other international markets. StockistSheet lets you toggle between print-calibrated US Letter and A4 layouts before exporting your PDF."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Are my product photos, SKU pricing, and COGS uploaded to StockistSheet servers?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "No. StockistSheet runs 100% locally inside your web browser with zero account registration. Product photos and your brand logo are compressed via HTML5 Canvas and stored locally in your browser's IndexedDB, while your catalog, pricing presets, and settings stay in localStorage. You can wipe all stored data anytime with the in-app Clear Local Data button."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Why is StockistSheet a $29 one-time payment instead of a monthly wholesale portal subscription?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Many B2B wholesale portals charge $39 to $250+ per month for features small makers rarely need when pitching independent boutiques by email or at trade shows. StockistSheet gives you unlimited margin simulations plus up to 6 SKUs on the Minimal Editorial PDF theme for free, and unlocks unlimited SKUs, unbranded PDFs, all 3 editorial themes, local Shopify/Etsy CSV import, and matching Buyer Order Form CSV exports for a single $29 one-time payment—not a recurring subscription."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Can I import my existing Shopify or Etsy product catalog CSV into StockistSheet?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. With StockistSheet Pro Studio ($29 one-time), you can import a product CSV exported from Shopify, Etsy, or a generic spreadsheet directly inside your browser—no platform login or server upload required. StockistSheet is an independent utility operated by RigorLabs and is not affiliated with, endorsed by, or sponsored by Faire, Shopify, or Etsy."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

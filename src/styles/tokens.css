@@ -1,0 +1,179 @@
+@import "tailwindcss";
+
+:root {
+  /* === Studio Canvas & Surfaces === */
+  --bg-canvas: #F6F3EE;
+  --bg-surface: #FFFFFF;
+  --bg-surface-subtle: #EFEAE2;
+  --bg-surface-tray: #EAE4DA;
+  --bg-surface-elevated: #FAF8F4;
+
+  /* === Borders & Dividers === */
+  --border-hairline: #E2DBD0;
+  --border-input: #948A7E;
+  --border-strong: #C7BDB0;
+
+  /* === Ink & Typography === */
+  --ink-primary: #1E1B18;
+  --ink-secondary: #524B44;
+  --ink-muted: #665E55;
+  --ink-inverse: #FAF8F4;
+
+  /* === Brand & Editorial Accents === */
+  --accent-primary: #2B2520;
+  --accent-primary-hover: #1A1613;
+  --accent-editorial: #3D5245;
+  --accent-editorial-hover: #2E3F35;
+  --accent-brass: #9A6B2F;
+  --accent-brass-text: #78501A;
+  --accent-brass-bg: #FBF6EC;
+  --accent-brass-border: #DFC89F;
+
+  /* === Semantic Margin Health & INTERNAL ONLY Separation === */
+  --status-healthy-bg: #EAF3EC;
+  --status-healthy-border: #B7D5BF;
+  --status-healthy-text: #1F5132;
+
+  --status-caution-bg: #FDF4E3;
+  --status-caution-border: #E5C58A;
+  --status-caution-text: #7A4E0D;
+
+  --status-danger-bg: #FBECEB;
+  --status-danger-border: #DF9D98;
+  --status-danger-strong: #9E2A2B;
+  --status-danger-text: #8A1F21;
+
+  /* === Elevation === */
+  --shadow-card: 0 1px 2px rgba(30, 27, 24, 0.05);
+  --shadow-sheet: 0 12px 32px rgba(30, 27, 24, 0.10), 0 2px 6px rgba(30, 27, 24, 0.06);
+  --shadow-modal: 0 24px 60px rgba(30, 27, 24, 0.22);
+
+  /* === Typography === */
+  --font-serif: "Playfair Display", Georgia, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    overflow-x: clip;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--bg-canvas);
+    color: var(--ink-primary);
+    overflow-x: clip;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-editorial);
+    outline-offset: 2px;
+  }
+}
+
+.font-serif-editorial {
+  font-family: var(--font-serif);
+}
+
+.font-sans-ui {
+  font-family: var(--font-sans);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.paper-sheet-shadow {
+  box-shadow: var(--shadow-sheet);
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  background: var(--accent-primary);
+  color: var(--ink-inverse);
+  padding: 10px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 0 0 6px 0;
+}
+
+.skip-link:focus {
+  left: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media print {
+  /* Hide all Studio Chrome, Margin Simulator, Fees, FAQs, and INTERNAL ONLY cards */
+  .studio-chrome,
+  .editor-pane,
+  .export-bar,
+  .global-footer,
+  .pro-modal,
+  .seo-faq-section,
+  .pricing-compare-section,
+  .preview-toolbar,
+  .free-disclosure-banner {
+    display: none !important;
+  }
+
+  html, body {
+    background: #FFFFFF !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    color: #1E1B18 !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .print-only-container {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #FFFFFF !important;
+  }
+
+  .pdf-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    transform: none !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    break-after: page;
+  }
+
+  .pdf-sheet:last-child {
+    break-after: auto;
+  }
+
+  .pdf-sku-card,
+  .pdf-table-row,
+  .pdf-ordering-box {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .pdf-table thead {
+    display: table-header-group;
+  }
+}
