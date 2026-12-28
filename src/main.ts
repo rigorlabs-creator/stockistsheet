@@ -1,4 +1,5 @@
 import type {
+  ChannelPreset,
   ChannelPresetId,
   InternalSku,
   PaperSize,
@@ -32,7 +33,7 @@ import {
   type CsvColumnMapping,
   type CsvImportAnalysis,
 } from './domain/csvImporter';
-import { validateProLicenseKey } from './domain/licenseKey';
+import { hasAmbiguousLicenseChars, validateProLicenseKey } from './domain/licenseKey';
 import {
   cloneSampleBrand,
   cloneSampleSkus,
@@ -127,6 +128,7 @@ let mobilePane: MobilePane = 'studio';
 let proModalOpen = false;
 let proTriggerHint: string | null = null;
 let proKeyError: string | null = null;
+let proKeyDraft = '';
 let csvModalOpen = false;
 let csvAnalysis: CsvImportAnalysis | null = null;
 let csvMapping: CsvColumnMapping | null = null;
@@ -217,18 +219,88 @@ function refreshLiveRegions() {
     );
   }
 
-  // Update each SKU's live margin health strip without destroying active input focus
+  // Update each SKU's live margin health strip & inline validation without destroying active input focus
   const preset = state.channelPresets[state.activeChannelId];
+  const sym = state.brand.currencySymbol || '$';
+
+  const feesTabLabel = document.getElementById('fees-tab-label');
+  if (feesTabLabel) {
+    feesTabLabel.textContent = `Channel Fees (${preset.commissionPct.toFixed(0)}%)`;
+  }
+
+  const presetSummaryEl = document.getElementById(`preset-summary-${state.activeChannelId}`);
+  if (presetSummaryEl) {
+    presetSummaryEl.innerHTML = renderPresetSummaryInner(preset, sym);
+  }
+
+  const feesImpactEl = document.getElementById('fees-impact-slot');
+  if (feesImpactEl) {
+    feesImpactEl.innerHTML = renderFeesImpactInner();
+  }
+
   state.skus.forEach((sku, idx) => {
     const stripEl = document.getElementById(`sku-margin-strip-${sku.id}`);
     if (stripEl) {
       stripEl.innerHTML = renderSkuMarginStripInner(sku, idx, preset);
+    }
+    const valEl = document.getElementById(`sku-validation-${sku.id}`);
+    if (valEl) {
+      valEl.innerHTML = renderSkuValidationInner(sku);
+    }
+    const wInp = document.querySelector<HTMLInputElement>(`[data-sku-wholesale-input="${sku.id}"]`);
+    if (wInp) {
+      wInp.classList.toggle('input-invalid', sku.wholesalePrice <= 0);
     }
     if (sku.cogsMode === 'breakdown') {
       const cogsInp = document.querySelector<HTMLInputElement>(`[data-sku-cogs-display="${sku.id}"]`);
       if (cogsInp) cogsInp.value = String(computeSkuMetrics(sku, preset, state.guardrails).effectiveUnitCogs);
     }
   });
+}
+
+function renderSkuValidationInner(sku: InternalSku): string {
+  const wInvalid = sku.wholesalePrice <= 0;
+  const wExceedsR = sku.msrp > 0 && sku.wholesalePrice > sku.msrp;
+  let html = '';
+  if (wInvalid) {
+    html += `<div style="margin-top:6px;font-size:11.5px;color:#8A1F21;font-weight:600;">Enter a wholesale price greater than $0.</div>`;
+  }
+  if (wExceedsR) {
+    html += `<div style="margin-top:4px;font-size:11.5px;color:#7A4E0D;">Wholesale exceeds MSRP — check keystone pricing.</div>`;
+  }
+  return html;
+}
+
+function renderPresetSummaryInner(p: ChannelPreset, sym: string): string {
+  return `${p.commissionPct.toFixed(1)}% comm · ${escHtml(formatCurrency(p.orderFlatFee, sym))} order fee · ${p.payoutPct.toFixed(1)}% + ${escHtml(formatCurrency(p.payoutFlatFee, sym))} payout`;
+}
+
+function renderFeesImpactInner(): string {
+  const active = state.channelPresets[state.activeChannelId];
+  const direct = state.channelPresets.direct_invoice;
+  const sym = state.brand.currencySymbol || '$';
+
+  const orderSkus = state.skus.filter((s) => s.active).slice(0, 4);
+  if (orderSkus.length === 0) return '';
+
+  const gross = orderSkus.reduce((sum, s) => sum + s.wholesalePrice * s.casePackQty, 0);
+  const directNet = orderSkus.reduce(
+    (sum, s) => sum + computeSkuMetrics(s, direct, state.guardrails).channelNetProfitPerUnit * s.casePackQty,
+    0
+  );
+  const activeNet = orderSkus.reduce(
+    (sum, s) => sum + computeSkuMetrics(s, active, state.guardrails).channelNetProfitPerUnit * s.casePackQty,
+    0
+  );
+
+  return `<section class="card" style="background:#FAF8F4;">
+    <div style="font-size:12px;font-weight:700;margin-bottom:8px;">Illustrative Multi-SKU Opening Order Impact (First ${orderSkus.length} SKUs × 1 Case Pack = <span class="font-mono">${escHtml(formatCurrency(gross, sym))}</span> Gross)</div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;font-size:12px;">
+      <div class="card" style="padding:8px 10px;"><div style="color:#665E55;">Direct Net</div><div class="font-mono" style="font-size:14px;font-weight:700;color:#1F5132;">${escHtml(formatCurrency(directNet, sym))}</div></div>
+      <div class="card" style="padding:8px 10px;"><div style="color:#665E55;">${escHtml(active.shortLabel)}</div><div class="font-mono" style="font-size:14px;font-weight:700;">${escHtml(formatCurrency(activeNet, sym))}</div></div>
+      <div class="card" style="padding:8px 10px;"><div style="color:#665E55;">Fee Delta</div><div class="font-mono" style="font-size:14px;font-weight:700;color:#8A1F21;">${escHtml(formatCurrency(activeNet - directNet, sym))}</div></div>
+    </div>
+  </section>`;
 }
 
 function renderKpiRibbonInner(): string {
@@ -308,7 +380,6 @@ function renderCatalogTabHtml(): string {
       const photoUrl = sku.photoId ? (photos.get(sku.photoId) ?? null) : null;
       const m = computeSkuMetrics(sku, preset, state.guardrails);
       const wInvalid = sku.wholesalePrice <= 0;
-      const wExceedsR = sku.msrp > 0 && sku.wholesalePrice > sku.msrp;
 
       return `<article class="card" style="${sku.active ? '' : 'opacity:0.7;'}">
         <div class="sku-top">
@@ -367,7 +438,7 @@ function renderCatalogTabHtml(): string {
 
           <div class="field-box">
             <label>Wholesale (${escHtml(sym)})</label>
-            <input type="number" min="0" step="0.25" value="${sku.wholesalePrice}" data-sku-field="wholesalePrice" data-idx="${idx}" aria-label="Wholesale price" style="${wInvalid ? 'border-color:#9E2A2B;' : ''}" />
+            <input type="number" min="0" step="0.25" value="${sku.wholesalePrice}" class="${wInvalid ? 'input-invalid' : ''}" data-sku-field="wholesalePrice" data-sku-wholesale-input="${escHtml(sku.id)}" data-idx="${idx}" aria-label="Wholesale price" />
           </div>
 
           <div class="field-box">
@@ -408,8 +479,7 @@ function renderCatalogTabHtml(): string {
             : ''
         }
 
-        ${wInvalid ? `<div style="margin-top:6px;font-size:11.5px;color:#8A1F21;font-weight:600;">Enter a wholesale price greater than $0.</div>` : ''}
-        ${wExceedsR ? `<div style="margin-top:4px;font-size:11.5px;color:#7A4E0D;">Wholesale exceeds MSRP — check keystone pricing.</div>` : ''}
+        <div id="sku-validation-${escHtml(sku.id)}" aria-live="polite">${renderSkuValidationInner(sku)}</div>
 
         <div id="sku-margin-strip-${escHtml(sku.id)}" class="margin-strip">
           ${renderSkuMarginStripInner(sku, idx, preset)}
@@ -460,19 +530,7 @@ function renderCatalogTabHtml(): string {
 
 function renderFeesTabHtml(): string {
   const active = state.channelPresets[state.activeChannelId];
-  const direct = state.channelPresets.direct_invoice;
   const sym = state.brand.currencySymbol || '$';
-
-  const orderSkus = state.skus.filter((s) => s.active).slice(0, 4);
-  const gross = orderSkus.reduce((sum, s) => sum + s.wholesalePrice * s.casePackQty, 0);
-  const directNet = orderSkus.reduce(
-    (sum, s) => sum + computeSkuMetrics(s, direct, state.guardrails).channelNetProfitPerUnit * s.casePackQty,
-    0
-  );
-  const activeNet = orderSkus.reduce(
-    (sum, s) => sum + computeSkuMetrics(s, active, state.guardrails).channelNetProfitPerUnit * s.casePackQty,
-    0
-  );
 
   return `<div class="stack">
     <div class="row-between">
@@ -492,7 +550,7 @@ function renderFeesTabHtml(): string {
             <strong style="font-size:13px;">${escHtml(p.label)}</strong>
             ${sel ? `<span class="pill" style="background:#3D5245;border-color:#3D5245;color:#FAF8F4;font-size:10px;">Active</span>` : ''}
           </div>
-          <div class="font-mono" style="margin-top:6px;font-size:11.5px;color:#524B44;">${p.commissionPct.toFixed(1)}% comm · ${escHtml(formatCurrency(p.orderFlatFee, sym))} order fee · ${p.payoutPct.toFixed(1)}% + ${escHtml(formatCurrency(p.payoutFlatFee, sym))} payout</div>
+          <div id="preset-summary-${cid}" class="font-mono" style="margin-top:6px;font-size:11.5px;color:#524B44;">${renderPresetSummaryInner(p, sym)}</div>
           <div style="margin-top:4px;font-size:11px;color:#665E55;">${escHtml(p.description)}</div>
         </button>`;
       }).join('')}
@@ -549,18 +607,7 @@ function renderFeesTabHtml(): string {
       </div>
     </section>
 
-    ${
-      orderSkus.length > 0
-        ? `<section class="card" style="background:#FAF8F4;">
-            <div style="font-size:12px;font-weight:700;margin-bottom:8px;">Illustrative Multi-SKU Opening Order Impact (First ${orderSkus.length} SKUs × 1 Case Pack = <span class="font-mono">${escHtml(formatCurrency(gross, sym))}</span> Gross)</div>
-            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;font-size:12px;">
-              <div class="card" style="padding:8px 10px;"><div style="color:#665E55;">Direct Net</div><div class="font-mono" style="font-size:14px;font-weight:700;color:#1F5132;">${escHtml(formatCurrency(directNet, sym))}</div></div>
-              <div class="card" style="padding:8px 10px;"><div style="color:#665E55;">${escHtml(active.shortLabel)}</div><div class="font-mono" style="font-size:14px;font-weight:700;">${escHtml(formatCurrency(activeNet, sym))}</div></div>
-              <div class="card" style="padding:8px 10px;"><div style="color:#665E55;">Fee Delta</div><div class="font-mono" style="font-size:14px;font-weight:700;color:#8A1F21;">${escHtml(formatCurrency(activeNet - directNet, sym))}</div></div>
-            </div>
-          </section>`
-        : ''
-    }
+    <div id="fees-impact-slot" aria-live="polite">${renderFeesImpactInner()}</div>
 
     <aside class="notice-neutral" aria-label="Independent Tool Notice and Estimates Disclaimer">
       <p style="margin:0 0 8px;"><strong style="color:#1E1B18;">Independent Tool Notice:</strong> ${escHtml(NOTICE_1_INDEPENDENT_TOOL)}</p>
@@ -718,7 +765,7 @@ function renderProModalHtml(): string {
             : `<form id="pro-license-form" class="stack" style="gap:8px;">
                 <label class="field-label" for="pro-key-input" style="margin:0;color:#1E1B18;">Already have a Pro License Key?</label>
                 <div class="row-wrap">
-                  <input id="pro-key-input" type="text" class="font-mono" placeholder="STKS-PRO1-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" style="flex:1;text-transform:uppercase;" />
+                  <input id="pro-key-input" type="text" class="font-mono" value="${escHtml(proKeyDraft)}" placeholder="STKS-PRO1-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" style="flex:1;text-transform:uppercase;" />
                   <button type="submit" class="btn btn-editorial">Activate License Key</button>
                 </div>
                 ${proKeyError ? `<div role="alert" style="font-size:12px;color:#8A1F21;font-weight:600;">${escHtml(proKeyError)}</div>` : ''}
@@ -735,6 +782,7 @@ function renderProModalHtml(): string {
 
 function renderCsvModalHtml(): string {
   if (!csvModalOpen) return '';
+  const sym = state.brand.currencySymbol || '$';
   const mapped =
     csvAnalysis && csvMapping
       ? mapRowsWithMapping(csvAnalysis.headers, csvAnalysis.rawRows, csvAnalysis.format, csvMapping)
@@ -813,9 +861,9 @@ function renderCsvModalHtml(): string {
                         ({ sku, flags }) => `<tr>
                           <td class="font-mono">${escHtml(sku.sku)}</td>
                           <td><strong>${escHtml(sku.name)}</strong>${sku.variant ? `<div style="font-size:11px;color:#665E55;">${escHtml(sku.variant)}</div>` : ''}</td>
-                          <td class="font-mono" style="text-align:right;">$${sku.unitCogs.toFixed(2)}</td>
-                          <td class="font-mono" style="text-align:right;">$${sku.wholesalePrice.toFixed(2)}</td>
-                          <td class="font-mono" style="text-align:right;">$${sku.msrp.toFixed(2)}</td>
+                          <td class="font-mono" style="text-align:right;">${escHtml(formatCurrency(sku.unitCogs, sym))}</td>
+                          <td class="font-mono" style="text-align:right;">${escHtml(formatCurrency(sku.wholesalePrice, sym))}</td>
+                          <td class="font-mono" style="text-align:right;">${escHtml(formatCurrency(sku.msrp, sym))}</td>
                           <td style="font-size:11px;color:#7A4E0D;">${escHtml(flags.join('; ') || 'Ready')}</td>
                         </tr>`
                       )
@@ -901,7 +949,7 @@ function renderStudioMainHtml(): string {
       <section class="editor-pane stack ${mobilePane === 'preview' ? 'pane-hidden-mobile' : ''}">
         <div class="tabs-bar" role="tablist" aria-label="Studio workspace sections">
           <button type="button" role="tab" aria-selected="${activeTab === 'catalog'}" class="${activeTab === 'catalog' ? 'active' : ''}" data-action="studio-tab" data-tab="catalog">Catalog &amp; Margins (${state.skus.length})</button>
-          <button type="button" role="tab" aria-selected="${activeTab === 'fees'}" class="${activeTab === 'fees' ? 'active' : ''}" data-action="studio-tab" data-tab="fees">Channel Fees (${preset.commissionPct.toFixed(0)}%)</button>
+          <button type="button" role="tab" aria-selected="${activeTab === 'fees'}" class="${activeTab === 'fees' ? 'active' : ''}" data-action="studio-tab" data-tab="fees"><span id="fees-tab-label">Channel Fees (${preset.commissionPct.toFixed(0)}%)</span></button>
           <button type="button" role="tab" aria-selected="${activeTab === 'brand'}" class="${activeTab === 'brand' ? 'active' : ''}" data-action="studio-tab" data-tab="brand">Brand &amp; Ordering (6)</button>
         </div>
         ${activeTab === 'catalog' ? renderCatalogTabHtml() : activeTab === 'fees' ? renderFeesTabHtml() : renderBrandTabHtml()}
@@ -1106,6 +1154,7 @@ function setupEventDelegation() {
     } else if (action === 'open-pro-modal') {
       proTriggerHint = null;
       proKeyError = null;
+      proKeyDraft = '';
       proModalOpen = true;
       renderAll();
     } else if (action === 'open-clear-modal') {
@@ -1252,11 +1301,17 @@ function setupEventDelegation() {
     } else if (action === 'remove-sku-photo') {
       const skuId = actEl.dataset.skuId;
       const sku = state.skus.find((s) => s.id === skuId);
-      if (sku?.photoId?.startsWith('user:')) {
-        void deleteLocalMedia(sku.photoId);
-        userMediaMap.delete(sku.photoId);
+      if (sku) {
+        const oldPhotoId = sku.photoId;
+        sku.photoId = null;
+        if (oldPhotoId?.startsWith('user:')) {
+          const stillReferenced = state.skus.some((other) => other.photoId === oldPhotoId);
+          if (!stillReferenced) {
+            void deleteLocalMedia(oldPhotoId);
+            userMediaMap.delete(oldPhotoId);
+          }
+        }
       }
-      if (sku) sku.photoId = null;
       saveWorkspaceState(state);
       renderAll();
     } else if (action === 'pick-brand-logo') {
@@ -1273,8 +1328,12 @@ function setupEventDelegation() {
       if (!isPro()) {
         proTriggerHint =
           'Save hours of manual formatting. StockistSheet Pro Studio ($29 one-time) unlocks local Shopify/Etsy CSV import and matching COGS-free Buyer Order Form CSV exports.';
+        proKeyError = null;
+        proKeyDraft = '';
         proModalOpen = true;
       } else {
+        csvImportMode = 'replace';
+        csvError = null;
         csvModalOpen = true;
       }
       renderAll();
@@ -1391,6 +1450,11 @@ function setupEventDelegation() {
   // Live Input Delegation (updates state + live KPIs/preview without losing focus)
   root.addEventListener('input', (e) => {
     const el = e.target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+
+    if (el.id === 'pro-key-input') {
+      proKeyDraft = el.value;
+      return;
+    }
 
     if (el.dataset.skuField) {
       const idx = Number(el.dataset.idx);
@@ -1582,14 +1646,23 @@ function setupEventDelegation() {
     if (form.id === 'pro-license-form') {
       e.preventDefault();
       const inp = document.getElementById('pro-key-input') as HTMLInputElement | null;
-      const res = validateProLicenseKey(inp?.value ?? '');
+      const rawInput = inp?.value ?? proKeyDraft;
+      proKeyDraft = rawInput;
+      const res = validateProLicenseKey(rawInput);
       if (!res.valid) {
-        proKeyError =
-          'Invalid license key format or checksum. Check for typos or contact support@rigorlabs.dev for assistance.';
+        proKeyError = hasAmbiguousLicenseChars(rawInput)
+          ? 'Invalid license key: Pro keys never use ambiguous 0/O or 1/I characters in key groups (and start with STKS-PRO1- using letter O and digit 1). Check for 0/O or 1/I typos or contact support@rigorlabs.dev.'
+          : 'Invalid license key format or checksum. Check for typos or contact support@rigorlabs.dev for assistance.';
         renderAll();
+        const nextInp = document.getElementById('pro-key-input') as HTMLInputElement | null;
+        if (nextInp) {
+          nextInp.focus();
+          nextInp.setSelectionRange(nextInp.value.length, nextInp.value.length);
+        }
         return;
       }
       proKeyError = null;
+      proKeyDraft = '';
       const rec: ProLicenseRecord = { key: res.normalized, activatedAtIso: new Date().toISOString() };
       saveProLicense(rec);
       proLicense = rec;
