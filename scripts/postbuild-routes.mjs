@@ -52,9 +52,7 @@ for (const route of routes) {
       `<meta property="og:description" content="${route.description}" />`
     );
 
-  const routeDir = path.join(distDir, route.slug);
-  fs.mkdirSync(routeDir, { recursive: true });
-  fs.writeFileSync(path.join(routeDir, 'index.html'), html, 'utf8');
+  fs.writeFileSync(path.join(distDir, `${route.slug}.html`), html, 'utf8');
 }
 
-console.log('Generated static SEO entry points for /terms, /privacy, and /licenses.');
+console.log('Generated static SEO entry points: /terms.html, /privacy.html, /licenses.html (direct HTTP 200).');
