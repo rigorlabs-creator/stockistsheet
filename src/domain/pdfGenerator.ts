@@ -27,26 +27,72 @@ interface JpegAsset {
   heightPx: number;
 }
 
+const WIN_ANSI_SPECIAL: Record<string, string> = {
+  '\u20AC': '\\200', // Euro
+  '\u201A': '\\202',
+  '\u0192': '\\203',
+  '\u201E': '\\204',
+  '\u2026': '\\205',
+  '\u2020': '\\206',
+  '\u2021': '\\207',
+  '\u02C6': '\\210',
+  '\u2030': '\\211',
+  '\u0160': '\\212',
+  '\u2039': '\\213',
+  '\u0152': '\\214',
+  '\u017D': '\\216',
+  '\u2018': '\\221',
+  '\u2019': '\\222',
+  '\u201C': '\\223',
+  '\u201D': '\\224',
+  '\u2022': '\\225',
+  '\u2013': '\\226', // WinAnsi en-dash
+  '\u2014': '\\227', // WinAnsi em-dash
+  '\u02DC': '\\230',
+  '\u2122': '\\231',
+  '\u0161': '\\232',
+  '\u203A': '\\233',
+  '\u0153': '\\234',
+  '\u017E': '\\236',
+  '\u0178': '\\237',
+};
+
+function isWinAnsiChar(ch: string): boolean {
+  const code = ch.charCodeAt(0);
+  if (code >= 0x20 && code <= 0x7e) return true;
+  if (code >= 0xa0 && code <= 0xff) return true;
+  return Object.prototype.hasOwnProperty.call(WIN_ANSI_SPECIAL, ch);
+}
+
 function toWinAnsiSafe(text: string): string {
-  return text
+  const normalized = text
+    .normalize('NFC')
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201C\u201D]/g, '"')
-    .replace(/\u2022/g, '-')
-    .replace(/[^\x20-\x7E\u2013\u2014\u00B7\u00D7\u00A3\u20AC]/g, '');
+    .replace(/\u2022/g, '-');
+  let out = '';
+  for (const ch of normalized) {
+    if (isWinAnsiChar(ch)) {
+      out += ch;
+    } else {
+      const stripped = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      for (const sCh of stripped) {
+        if (isWinAnsiChar(sCh)) out += sCh;
+      }
+    }
+  }
+  return out;
 }
 
 function pdfEscape(text: string): string {
   let out = '';
   for (const ch of toWinAnsiSafe(text)) {
+    const code = ch.charCodeAt(0);
     if (ch === '\\') out += '\\\\';
     else if (ch === '(') out += '\\(';
     else if (ch === ')') out += '\\)';
-    else if (ch === '\u2014') out += '\\227'; // WinAnsi em-dash
-    else if (ch === '\u2013') out += '\\226'; // WinAnsi en-dash
-    else if (ch === '\u00B7') out += '\\267'; // WinAnsi middle dot
-    else if (ch === '\u00D7') out += '\\327'; // WinAnsi multiplication sign
-    else if (ch === '\u00A3') out += '\\243'; // WinAnsi pound
-    else if (ch === '\u20AC') out += '\\200'; // WinAnsi euro
+    else if (code >= 0xa0 && code <= 0xff) out += `\\${code.toString(8).padStart(3, '0')}`;
+    else if (WIN_ANSI_SPECIAL[ch]) out += WIN_ANSI_SPECIAL[ch];
     else out += ch;
   }
   return out;
@@ -56,10 +102,41 @@ function fmtPrice(val: number, symbol: string): string {
   return `${symbol}${val.toFixed(2)}`;
 }
 
-function wrapText(text: string, maxWidthMm: number, fontSizePt: number, mono = false): string[] {
+function charWidthFactor(font: FontAlias): number {
+  if (font === 'F4' || font === 'F5') return 0.6;
+  if (font === 'F2' || font === 'F3') return 0.54;
+  return 0.5;
+}
+
+function estimateTextWidthMm(text: string, sizePt: number, font: FontAlias = 'F1'): number {
+  const clean = toWinAnsiSafe(text);
+  return (clean.length * sizePt * charWidthFactor(font)) / MM_TO_PT;
+}
+
+function fitFontSize(
+  text: string,
+  maxWidthMm: number,
+  preferredPt: number,
+  minPt: number,
+  font: FontAlias = 'F1'
+): number {
+  const est = estimateTextWidthMm(text, preferredPt, font);
+  if (est <= maxWidthMm || est <= 0) return preferredPt;
+  const scaled = preferredPt * (maxWidthMm / est);
+  return Math.max(minPt, Number(scaled.toFixed(1)));
+}
+
+function wrapText(
+  text: string,
+  maxWidthMm: number,
+  fontSizePt: number,
+  mono = false,
+  font?: FontAlias
+): string[] {
   const clean = toWinAnsiSafe(text).trim();
   if (!clean) return [];
-  const avgCharMm = (fontSizePt * (mono ? 0.6 : 0.5)) / MM_TO_PT;
+  const factor = font ? charWidthFactor(font) : mono ? 0.6 : 0.5;
+  const avgCharMm = (fontSizePt * factor) / MM_TO_PT;
   const maxChars = Math.max(8, Math.floor(maxWidthMm / avgCharMm));
   const words = clean.split(/\s+/);
   const lines: string[] = [];
@@ -70,7 +147,16 @@ function wrapText(text: string, maxWidthMm: number, fontSizePt: number, mono = f
       cur = candidate;
     } else {
       if (cur) lines.push(cur);
-      cur = w.length > maxChars ? w.slice(0, maxChars) : w;
+      if (w.length > maxChars) {
+        let rest = w;
+        while (rest.length > maxChars) {
+          lines.push(rest.slice(0, maxChars));
+          rest = rest.slice(maxChars);
+        }
+        cur = rest;
+      } else {
+        cur = w;
+      }
     }
   }
   if (cur) lines.push(cur);
@@ -89,21 +175,28 @@ function parseJpegDataUrl(dataUrl: string): { bytes: Uint8Array; width: number; 
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
 
-  // Scan JPEG SOF0/SOF2 markers for pixel dimensions
+  // Scan JPEG SOF0/SOF1/SOF2 markers for pixel dimensions
   let width = 320;
   let height = 320;
   let offset = 2;
   while (offset + 8 < bytes.length) {
-    if (bytes[offset] !== 0xff) break;
-    const marker = bytes[offset + 1];
-    const len = (bytes[offset + 2] << 8) | bytes[offset + 3];
-    if (marker === 0xc0 || marker === 0xc2) {
-      height = (bytes[offset + 5] << 8) | bytes[offset + 6];
-      width = (bytes[offset + 7] << 8) | bytes[offset + 8];
+    while (offset < bytes.length && bytes[offset] !== 0xff) offset++;
+    while (offset < bytes.length && bytes[offset] === 0xff) offset++;
+    if (offset >= bytes.length) break;
+    const marker = bytes[offset];
+    offset++;
+    if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) {
+      continue;
+    }
+    if (offset + 1 >= bytes.length) break;
+    const len = (bytes[offset] << 8) | bytes[offset + 1];
+    if ((marker === 0xc0 || marker === 0xc1 || marker === 0xc2) && offset + 6 < bytes.length) {
+      height = (bytes[offset + 3] << 8) | bytes[offset + 4];
+      width = (bytes[offset + 5] << 8) | bytes[offset + 6];
       break;
     }
     if (len < 2) break;
-    offset += 2 + len;
+    offset += len;
   }
   return { bytes, width, height };
 }
@@ -113,6 +206,7 @@ class PurePdfBuilder {
   private readonly pageH: number;
   private readonly pages: string[][] = [];
   private readonly images: JpegAsset[] = [];
+  private readonly imageByName = new Map<string, JpegAsset>();
   private currentPageIdx = -1;
 
   constructor(widthMm: number, heightMm: number) {
@@ -135,12 +229,19 @@ class PurePdfBuilder {
     return this.pages.length;
   }
 
-  registerJpeg(dataUrl: string): string | null {
+  registerJpeg(dataUrl: string): { name: string; widthPx: number; heightPx: number } | null {
     const parsed = parseJpegDataUrl(dataUrl);
     if (!parsed) return null;
     const name = `Im${this.images.length + 1}`;
-    this.images.push({ name, bytes: parsed.bytes, widthPx: parsed.width, heightPx: parsed.height });
-    return name;
+    const asset: JpegAsset = {
+      name,
+      bytes: parsed.bytes,
+      widthPx: parsed.width,
+      heightPx: parsed.height,
+    };
+    this.images.push(asset);
+    this.imageByName.set(name, asset);
+    return { name, widthPx: parsed.width, heightPx: parsed.height };
   }
 
   private push(cmd: string) {
@@ -235,6 +336,27 @@ class PurePdfBuilder {
     const xPt = this.xPt(xMm);
     const yPt = ((this.pageH - yMm - hMm) * MM_TO_PT).toFixed(2);
     this.push(`q\n${wPt} 0 0 ${hPt} ${xPt} ${yPt} cm\n/${imgName} Do\nQ`);
+  }
+
+  drawImageContained(
+    imgName: string,
+    boxX: number,
+    boxY: number,
+    boxW: number,
+    boxH: number,
+    align: 'left' | 'center' = 'center'
+  ) {
+    const asset = this.imageByName.get(imgName);
+    if (!asset || asset.widthPx <= 0 || asset.heightPx <= 0) {
+      this.drawImage(imgName, boxX, boxY, boxW, boxH);
+      return;
+    }
+    const scale = Math.min(boxW / asset.widthPx, boxH / asset.heightPx);
+    const drawW = asset.widthPx * scale;
+    const drawH = asset.heightPx * scale;
+    const drawX = align === 'left' ? boxX : boxX + (boxW - drawW) / 2;
+    const drawY = boxY + (boxH - drawH) / 2;
+    this.drawImage(imgName, drawX, drawY, drawW, drawH);
   }
 
   buildBytes(): Uint8Array {
@@ -370,39 +492,61 @@ function drawPageHeader(
   });
 
   if (pageNum === 1) {
+    const maxLeftW = contentW * 0.6;
     let leftBottom = MARGIN_TOP + 16;
+    let seasonY = MARGIN_TOP + 12.5;
+
     if (logoImgName) {
-      pdf.drawImage(logoImgName, MARGIN_X, MARGIN_TOP, 34, 11);
-      pdf.drawText(
-        (catalog.brand.seasonLabel || 'WHOLESALE LINE SHEET').toUpperCase(),
-        MARGIN_X,
-        MARGIN_TOP + 15.5,
-        { font: 'F1', sizePt: 8.5, color: [102, 94, 85] }
-      );
-      leftBottom = MARGIN_TOP + 18;
+      pdf.drawImageContained(logoImgName, MARGIN_X, MARGIN_TOP, 36, 11, 'left');
+      seasonY = MARGIN_TOP + 15.5;
     } else {
-      pdf.drawText(catalog.brand.brandName || 'Wholesale Catalog', MARGIN_X, MARGIN_TOP + 7, {
-        font: 'F3',
-        sizePt: 18,
-        color: [30, 27, 24],
-      });
-      pdf.drawText(
-        (catalog.brand.seasonLabel || 'WHOLESALE LINE SHEET').toUpperCase(),
-        MARGIN_X,
-        MARGIN_TOP + 12.5,
-        { font: 'F1', sizePt: 8.5, color: [102, 94, 85] }
-      );
-      if (catalog.brand.tagline) {
-        const lines = wrapText(catalog.brand.tagline, contentW * 0.62, 8);
-        lines.slice(0, 2).forEach((ln, idx) => {
-          pdf.drawText(ln, MARGIN_X, MARGIN_TOP + 17 + idx * 3.6, {
-            font: 'F1',
-            sizePt: 8,
-            color: [82, 75, 68],
+      const rawBrand = catalog.brand.brandName || 'Wholesale Catalog';
+      if (estimateTextWidthMm(rawBrand, 18, 'F3') <= maxLeftW) {
+        pdf.drawText(rawBrand, MARGIN_X, MARGIN_TOP + 7, {
+          font: 'F3',
+          sizePt: 18,
+          color: [30, 27, 24],
+        });
+        seasonY = MARGIN_TOP + 12.5;
+      } else if (estimateTextWidthMm(rawBrand, 14, 'F3') <= maxLeftW) {
+        pdf.drawText(rawBrand, MARGIN_X, MARGIN_TOP + 6.5, {
+          font: 'F3',
+          sizePt: 14,
+          color: [30, 27, 24],
+        });
+        seasonY = MARGIN_TOP + 12;
+      } else {
+        const brandLines = wrapText(rawBrand, maxLeftW, 13, false, 'F3').slice(0, 2);
+        brandLines.forEach((ln, idx) => {
+          pdf.drawText(ln, MARGIN_X, MARGIN_TOP + 5.5 + idx * 5.2, {
+            font: 'F3',
+            sizePt: 13,
+            color: [30, 27, 24],
           });
         });
-        leftBottom = MARGIN_TOP + 17 + Math.min(2, lines.length) * 3.6;
+        seasonY = MARGIN_TOP + 5.5 + Math.max(1, brandLines.length) * 5.2 + 0.5;
       }
+    }
+
+    const seasonText = (catalog.brand.seasonLabel || 'WHOLESALE LINE SHEET').toUpperCase();
+    const seasonLine = wrapText(seasonText, maxLeftW, 8.5, false, 'F1')[0] ?? seasonText;
+    pdf.drawText(seasonLine, MARGIN_X, seasonY, {
+      font: 'F1',
+      sizePt: 8.5,
+      color: [102, 94, 85],
+    });
+    leftBottom = seasonY + 2.5;
+
+    if (catalog.brand.tagline) {
+      const lines = wrapText(catalog.brand.tagline, maxLeftW, 8, false, 'F1');
+      lines.slice(0, 2).forEach((ln, idx) => {
+        pdf.drawText(ln, MARGIN_X, seasonY + 4.5 + idx * 3.6, {
+          font: 'F1',
+          sizePt: 8,
+          color: [82, 75, 68],
+        });
+      });
+      leftBottom = seasonY + 4.5 + Math.min(2, lines.length) * 3.6;
     }
 
     const rightX = pageW - MARGIN_X;
@@ -436,7 +580,8 @@ function drawPageHeader(
     return dividerY + 5;
   }
 
-  pdf.drawText(catalog.brand.brandName || 'Wholesale Catalog', MARGIN_X, MARGIN_TOP + 4, {
+  const contBrand = wrapText(catalog.brand.brandName || 'Wholesale Catalog', contentW * 0.58, 11, false, 'F3')[0] ?? 'Wholesale Catalog';
+  pdf.drawText(contBrand, MARGIN_X, MARGIN_TOP + 4, {
     font: 'F3',
     sizePt: 11,
     color: [30, 27, 24],
@@ -521,14 +666,14 @@ export async function generateBuyerPdfBytes(
       const converted = await ensurePdfCompatibleImage(item.photoDataUrl, 320);
       if (converted) {
         const reg = pdf.registerJpeg(converted.dataUrl);
-        if (reg) imgNames.set(item.id, reg);
+        if (reg) imgNames.set(item.id, reg.name);
       }
     }
   }
   let logoImgName: string | null = null;
   if (catalog.brand.logoDataUrl) {
     const converted = await ensurePdfCompatibleImage(catalog.brand.logoDataUrl, 360);
-    if (converted) logoImgName = pdf.registerJpeg(converted.dataUrl);
+    if (converted) logoImgName = pdf.registerJpeg(converted.dataUrl)?.name ?? null;
   }
 
   const contentW = dims.widthMm - MARGIN_X * 2;
@@ -564,7 +709,7 @@ export async function generateBuyerPdfBytes(
             stroke: [226, 219, 208],
             lineWidthMm: 0.25,
           });
-          pdf.drawImage(im, x + 0.8, y + 0.8, imgSize - 1.6, imgSize - 1.6);
+          pdf.drawImageContained(im, x + 0.8, y + 0.8, imgSize - 1.6, imgSize - 1.6, 'center');
         } else {
           drawPlaceholderFrame(pdf, x, y, imgSize, imgSize, item.sku);
         }
@@ -573,36 +718,61 @@ export async function generateBuyerPdfBytes(
         const tw = colW - imgSize - 4;
 
         pdf.drawText(item.sku || '-', tx, y + 4, { font: 'F4', sizePt: 7.5, color: [102, 94, 85] });
-        const nameLines = wrapText(item.name || 'Untitled Item', tw, 10.5);
+        const nameLines = wrapText(item.name || 'Untitled Item', tw, 10.5, false, 'F3');
         nameLines.slice(0, 2).forEach((ln, idx) => {
           pdf.drawText(ln, tx, y + 9.5 + idx * 4.2, { font: 'F3', sizePt: 10.5, color: [30, 27, 24] });
         });
 
         const variantY = y + 9.5 + Math.min(2, nameLines.length) * 4.2;
         if (item.variant) {
-          const vLine = wrapText(item.variant, tw, 8)[0] ?? '';
+          const vLine = wrapText(item.variant, tw, 8, false, 'F1')[0] ?? '';
           pdf.drawText(vLine, tx, variantY, { font: 'F1', sizePt: 8, color: [82, 75, 68] });
         }
 
         const priceLineY = y + imgSize - 9;
         pdf.drawLine(tx, priceLineY - 3, x + colW, priceLineY - 3, [226, 219, 208], 0.25);
 
-        pdf.drawText(`W ${fmtPrice(item.wholesalePrice, sym)}`, tx, priceLineY + 1.5, {
-          font: 'F5',
-          sizePt: 9.5,
-          color: [30, 27, 24],
-        });
-        pdf.drawText(`MSRP ${fmtPrice(item.msrp, sym)}`, x + colW, priceLineY + 1.5, {
-          font: 'F4',
-          sizePt: 8,
-          color: [102, 94, 85],
-          align: 'right',
-        });
-        pdf.drawText(`Pack ${item.casePackQty} | MOQ ${item.moq}`, tx, priceLineY + 6.5, {
-          font: 'F1',
-          sizePt: 7.8,
-          color: [82, 75, 68],
-        });
+        const wText = `W ${fmtPrice(item.wholesalePrice, sym)}`;
+        const msrpText = `MSRP ${fmtPrice(item.msrp, sym)}`;
+        const wWidthMm = estimateTextWidthMm(wText, 9.5, 'F5');
+        const msrpWidthMm = estimateTextWidthMm(msrpText, 8, 'F4');
+
+        if (wWidthMm + msrpWidthMm + 2.5 <= tw) {
+          pdf.drawText(wText, tx, priceLineY + 1.5, {
+            font: 'F5',
+            sizePt: 9.5,
+            color: [30, 27, 24],
+          });
+          pdf.drawText(msrpText, x + colW, priceLineY + 1.5, {
+            font: 'F4',
+            sizePt: 8,
+            color: [102, 94, 85],
+            align: 'right',
+          });
+          pdf.drawText(`Pack ${item.casePackQty} | MOQ ${item.moq}`, tx, priceLineY + 6.5, {
+            font: 'F1',
+            sizePt: 7.8,
+            color: [82, 75, 68],
+          });
+        } else {
+          const wSize = fitFontSize(wText, tw, 9.0, 6.4, 'F5');
+          const mSize = fitFontSize(msrpText, tw, 7.8, 6.0, 'F4');
+          pdf.drawText(wText, tx, priceLineY + 0.8, {
+            font: 'F5',
+            sizePt: wSize,
+            color: [30, 27, 24],
+          });
+          pdf.drawText(msrpText, tx, priceLineY + 4.4, {
+            font: 'F4',
+            sizePt: mSize,
+            color: [102, 94, 85],
+          });
+          pdf.drawText(`Pack ${item.casePackQty} | MOQ ${item.moq}`, tx, priceLineY + 8.0, {
+            font: 'F1',
+            sizePt: 7.5,
+            color: [82, 75, 68],
+          });
+        }
       });
       cursorY += cardH + rowGap;
     }
@@ -637,52 +807,89 @@ export async function generateBuyerPdfBytes(
 
         const im = imgNames.get(item.id);
         if (im) {
-          const drawSize = Math.min(imgW - 2, imgBoxH - 2);
-          const ix = x + pad + (imgW - drawSize) / 2;
-          const iy = y + pad + (imgBoxH - drawSize) / 2;
-          pdf.drawImage(im, ix, iy, drawSize, drawSize);
+          pdf.drawImageContained(im, x + pad + 1, y + pad + 1, imgW - 2, imgBoxH - 2, 'center');
         } else {
           drawPlaceholderFrame(pdf, x + pad, y + pad, imgW, imgBoxH, item.sku);
         }
 
         const ty = y + pad + imgBoxH + 4;
         pdf.drawText(item.sku || '-', x + pad, ty, { font: 'F4', sizePt: 6.8, color: [102, 94, 85] });
-        const nameLines = wrapText(item.name || 'Untitled', imgW, 9);
+        const nameLines = wrapText(item.name || 'Untitled', imgW, 9, false, 'F3');
         nameLines.slice(0, 2).forEach((ln, idx) => {
           pdf.drawText(ln, x + pad, ty + 4 + idx * 3.6, { font: 'F3', sizePt: 9, color: [30, 27, 24] });
         });
         if (item.variant) {
-          pdf.drawText(wrapText(item.variant, imgW, 7.2)[0] ?? '', x + pad, ty + 11.8, {
+          pdf.drawText(wrapText(item.variant, imgW, 7.2, false, 'F1')[0] ?? '', x + pad, ty + 11.2, {
             font: 'F1',
             sizePt: 7.2,
             color: [82, 75, 68],
           });
         }
 
-        const bandH = 9.5;
-        const bandY = y + cardH - bandH;
-        pdf.drawRect(x, bandY, colW, bandH, {
-          fill: [239, 234, 226],
-          stroke: [226, 219, 208],
-          lineWidthMm: 0.25,
-        });
-        pdf.drawText(fmtPrice(item.wholesalePrice, sym), x + pad, bandY + 6, {
-          font: 'F5',
-          sizePt: 8.5,
-          color: [30, 27, 24],
-        });
-        pdf.drawText(`R ${fmtPrice(item.msrp, sym)}`, x + colW / 2, bandY + 6, {
-          font: 'F4',
-          sizePt: 7.2,
-          color: [82, 75, 68],
-          align: 'center',
-        });
-        pdf.drawText(`${item.casePackQty}/${item.moq}`, x + colW - pad, bandY + 6, {
-          font: 'F4',
-          sizePt: 7.2,
-          color: [82, 75, 68],
-          align: 'right',
-        });
+        const wText = fmtPrice(item.wholesalePrice, sym);
+        const rText = `R ${fmtPrice(item.msrp, sym)}`;
+        const pmText = `${item.casePackQty}/${item.moq}`;
+        const innerW = colW - pad * 2;
+        const wWidth = estimateTextWidthMm(wText, 8.5, 'F5');
+        const rWidth = estimateTextWidthMm(rText, 7.2, 'F4');
+        const pmWidth = estimateTextWidthMm(pmText, 7.2, 'F4');
+        const fitsSingleRow =
+          pad + wWidth + 2 <= colW / 2 - rWidth / 2 &&
+          colW / 2 + rWidth / 2 <= colW - pad - pmWidth - 2;
+
+        if (fitsSingleRow) {
+          const bandH = 9.5;
+          const bandY = y + cardH - bandH;
+          pdf.drawRect(x, bandY, colW, bandH, {
+            fill: [239, 234, 226],
+            stroke: [226, 219, 208],
+            lineWidthMm: 0.25,
+          });
+          pdf.drawText(wText, x + pad, bandY + 6, {
+            font: 'F5',
+            sizePt: 8.5,
+            color: [30, 27, 24],
+          });
+          pdf.drawText(rText, x + colW / 2, bandY + 6, {
+            font: 'F4',
+            sizePt: 7.2,
+            color: [82, 75, 68],
+            align: 'center',
+          });
+          pdf.drawText(pmText, x + colW - pad, bandY + 6, {
+            font: 'F4',
+            sizePt: 7.2,
+            color: [82, 75, 68],
+            align: 'right',
+          });
+        } else {
+          const bandH = 12;
+          const bandY = y + cardH - bandH;
+          pdf.drawRect(x, bandY, colW, bandH, {
+            fill: [239, 234, 226],
+            stroke: [226, 219, 208],
+            lineWidthMm: 0.25,
+          });
+          const pmWidth = estimateTextWidthMm(pmText, 6.8, 'F4');
+          const wSize = fitFontSize(wText, Math.max(18, innerW - pmWidth - 2), 8.0, 6.2, 'F5');
+          const rSize = fitFontSize(rText, innerW, 7.0, 5.8, 'F4');
+          pdf.drawText(wText, x + pad, bandY + 4.8, {
+            font: 'F5',
+            sizePt: wSize,
+            color: [30, 27, 24],
+          });
+          pdf.drawText(pmText, x + colW - pad, bandY + 4.8, {
+            font: 'F4',
+            sizePt: 6.8,
+            color: [82, 75, 68],
+            align: 'right',
+          });
+          pdf.drawText(rText, x + pad, bandY + 9.6, {
+            font: 'F4',
+            sizePt: rSize,
+            color: [82, 75, 68],
+          });
+        }
       });
       cursorY += cardH + gap;
     }
@@ -763,7 +970,7 @@ export async function generateBuyerPdfBytes(
       let cx = MARGIN_X;
       const im = imgNames.get(item.id);
       if (im) {
-        pdf.drawImage(im, cx + 1.5, cursorY + 1.7, 11, 11);
+        pdf.drawImageContained(im, cx + 1.5, cursorY + 1.7, 11, 11, 'center');
       } else {
         drawPlaceholderFrame(pdf, cx + 1.5, cursorY + 1.7, 11, 11, item.sku);
       }
@@ -790,17 +997,19 @@ export async function generateBuyerPdfBytes(
       }
       cx += colWidths.product;
 
-      pdf.drawText(fmtPrice(item.wholesalePrice, sym), cx + colWidths.wholesale - 1.5, cursorY + 8, {
+      const tblW = fmtPrice(item.wholesalePrice, sym);
+      pdf.drawText(tblW, cx + colWidths.wholesale - 1.5, cursorY + 8, {
         font: 'F5',
-        sizePt: 8.8,
+        sizePt: fitFontSize(tblW, colWidths.wholesale - 2.5, 8.8, 5.8, 'F5'),
         color: [30, 27, 24],
         align: 'right',
       });
       cx += colWidths.wholesale;
 
-      pdf.drawText(fmtPrice(item.msrp, sym), cx + colWidths.msrp - 1.5, cursorY + 8, {
+      const tblMsrp = fmtPrice(item.msrp, sym);
+      pdf.drawText(tblMsrp, cx + colWidths.msrp - 1.5, cursorY + 8, {
         font: 'F4',
-        sizePt: 8,
+        sizePt: fitFontSize(tblMsrp, colWidths.msrp - 2.5, 8, 5.5, 'F4'),
         color: [82, 75, 68],
         align: 'right',
       });

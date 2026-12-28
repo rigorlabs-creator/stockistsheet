@@ -20,9 +20,18 @@ import {
   sanitizeCsvTextCell,
 } from '../csvSanitizer';
 import { generateBuyerPdfBytes } from '../pdfGenerator';
-import { validateProLicenseKey } from '../licenseKey';
+import {
+  computeLicenseChecksum,
+  hasAmbiguousLicenseChars,
+  validateProLicenseKey,
+} from '../licenseKey';
 import { analyzeCsvImport } from '../csvImporter';
-import type { InternalSku } from '../types';
+import {
+  renderLicensesPageHtml,
+  renderPrivacyPageHtml,
+  renderTermsPageHtml,
+} from '../../ui/legalPages';
+import type { BuyerSafeCatalog, InternalSku } from '../types';
 
 describe('Margin Engine — 8 Reconciled SKUs × 4 Channels & Guardrails (AC-F1, AC-F2)', () => {
   const presets = createDefaultChannelPresets();
@@ -391,27 +400,73 @@ describe('CSV Formula-Injection Neutralization & Internal Audit Banner (C2-C6)',
   });
 });
 
-describe('Offline Pro License Key Validator (C2-C10)', () => {
-  it('accepts valid deterministic checksum keys and normalizes case/whitespace', () => {
-    expect(validateProLicenseKey('STKS-PRO1-BETA-QA26-3VM9')).toEqual({
+describe('Offline Pro License Key Validator (C2-C10, MN-2, DEF-06)', () => {
+  const buildDynamicKey = (g1: string, g2: string): string =>
+    `STKS-PRO1-${g1}-${g2}-${computeLicenseChecksum(g1, g2)}`;
+
+  it('accepts dynamically generated deterministic checksum keys and normalizes case/whitespace', () => {
+    const keyA = buildDynamicKey('B7Q2', 'K9M4');
+    expect(validateProLicenseKey(keyA)).toEqual({
       valid: true,
-      normalized: 'STKS-PRO1-BETA-QA26-3VM9',
+      normalized: keyA,
     });
-    expect(validateProLicenseKey('  stks-pro1-test-9x4k-evy5  ')).toEqual({
+
+    const keyB = buildDynamicKey('T8R5', 'N6W3');
+    expect(validateProLicenseKey(`  ${keyB.toLowerCase()}  `)).toEqual({
       valid: true,
-      normalized: 'STKS-PRO1-TEST-9X4K-EVY5',
+      normalized: keyB,
     });
-    expect(validateProLicenseKey('STKS-PRO1-MAKR-2826-YP3K').valid).toBe(true);
+
+    const keyC = buildDynamicKey('M4K8', 'P7V2');
+    expect(validateProLicenseKey(keyC).valid).toBe(true);
   });
 
-  it('rejects invalid checksums and excluded characters (0/O/1/I)', () => {
-    expect(validateProLicenseKey('STKS-PRO1-BETA-QA26-AAAA').valid).toBe(false);
+  it('rejects invalid checksums and excluded ambiguous characters (0/O/1/I) with typo hint detection', () => {
+    const g1 = 'B7Q2';
+    const g2 = 'K9M4';
+    const goodChk = computeLicenseChecksum(g1, g2);
+    const badChk = goodChk === 'AAAA' ? 'BBBB' : 'AAAA';
+    const badChecksumKey = `STKS-PRO1-${g1}-${g2}-${badChk}`;
+
+    expect(validateProLicenseKey(badChecksumKey).valid).toBe(false);
+    expect(hasAmbiguousLicenseChars(badChecksumKey)).toBe(false);
+
     expect(validateProLicenseKey('STKS-PRO1-0000-1111-2222').valid).toBe(false);
+    expect(hasAmbiguousLicenseChars('STKS-PRO1-0000-1111-2222')).toBe(true);
+
+    expect(validateProLicenseKey('STKS-PR01-B7Q2-K9M4-AAAA').valid).toBe(false);
+    expect(hasAmbiguousLicenseChars('STKS-PR01-B7Q2-K9M4-AAAA')).toBe(true);
+
+    expect(validateProLicenseKey('STKS-PROI-B7Q2-K9M4-AAAA').valid).toBe(false);
+    expect(hasAmbiguousLicenseChars('STKS-PROI-B7Q2-K9M4-AAAA')).toBe(true);
+
+    expect(validateProLicenseKey('STKS-PRO1-ABCO-EFGI-JKLM').valid).toBe(false);
+    expect(hasAmbiguousLicenseChars('STKS-PRO1-ABCO-EFGI-JKLM')).toBe(true);
+
     expect(validateProLicenseKey('INVALID-KEY').valid).toBe(false);
+    expect(hasAmbiguousLicenseChars('INVALID-KEY')).toBe(false);
   });
 });
 
-describe('CSV Importer — Shopify, Etsy & Generic Wholesale Auto-Detection (AC-F4)', () => {
+describe('CSV Importer — Shopify, Etsy & Generic Wholesale Auto-Detection (AC-F4, DEF-07)', () => {
+  it('prioritizes explicit wholesale columns (SKU, Title, Wholesale Price, Price, COGS) as Generic over Etsy heuristic', () => {
+    const csv = [
+      'SKU,Title,Wholesale Price,Price,COGS',
+      'WHL-01,Hinoki Cedar Candle,$16.00,$34.00,$5.00',
+      'WHL-02,Fig Leaf Diffuser,$19.00,$40.00,$7.20',
+    ].join('\n');
+
+    const res = analyzeCsvImport(csv);
+    expect(res.format).toBe('generic');
+    expect(res.formatLabel).toBe('Generic Wholesale CSV');
+    expect(res.validRows).toHaveLength(2);
+    expect(res.validRows[0].sku.sku).toBe('WHL-01');
+    expect(res.validRows[0].sku.name).toBe('Hinoki Cedar Candle');
+    expect(res.validRows[0].sku.wholesalePrice).toBe(16);
+    expect(res.validRows[0].sku.msrp).toBe(34);
+    expect(res.validRows[0].sku.unitCogs).toBe(5);
+    expect(res.validRows[0].flags).not.toContain('Auto-set to 50% of MSRP — review');
+  });
   it('imports Shopify Product CSV, carries forward Title by Handle, skips image-only rows, and ignores Image Src', () => {
     const shopifyCsv = [
       'Handle,Title,Option1 Value,Option2 Value,Variant SKU,Variant Price,Cost per item,Image Src',
@@ -477,5 +532,157 @@ describe('CSV Importer — Shopify, Etsy & Generic Wholesale Auto-Detection (AC-
     // Invalid "TBD" coerced safely to 0 with flag, no NaN
     expect(res.validRows[1].sku.wholesalePrice).toBe(0);
     expect(res.validRows[1].flags).toContain('Review price/COGS');
+  });
+});
+
+describe('PDF Typography, Aspect Ratios, Header & Layout Regression Checks (DEF-01, DEF-04)', () => {
+  /** Builds a minimal valid JPEG byte stream with SOF0 marker encoding exact pixel dimensions. */
+  function makeSyntheticJpegDataUrl(width: number, height: number): string {
+    const bytes = new Uint8Array([
+      0xff, 0xd8, // SOI
+      0xff, 0xe0, 0x00, 0x10, // APP0 JFIF
+      0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+      0xff, 0xc0, 0x00, 0x11, // SOF0 (baseline DCT)
+      0x08, // 8-bit precision
+      (height >> 8) & 0xff, height & 0xff,
+      (width >> 8) & 0xff, width & 0xff,
+      0x03, // 3 components (RGB/YCbCr)
+      0x01, 0x11, 0x00,
+      0x02, 0x11, 0x00,
+      0x03, 0x11, 0x00,
+      0xff, 0xd9, // EOI
+    ]);
+    const b64 = btoa(String.fromCharCode(...bytes));
+    return `data:image/jpeg;base64,${b64}`;
+  }
+
+  it('encodes WinAnsi accented Latin characters via PDF octal escapes without dropping letters (DEF-04)', async () => {
+    const accentedSku: InternalSku = {
+      ...SAMPLE_SKUS[0],
+      id: 'acc-1',
+      sku: 'ACC-01',
+      name: 'Crème Brûlée & Éucalyptus Candle',
+      variant: '8 oz — Piña & Façade Über',
+    };
+    const catalog = toBuyerSafeCatalog(SAMPLE_BRAND_INFO, [accentedSku], new Map(), { tier: 'pro' });
+    const bytes = await generateBuyerPdfBytes(catalog, {
+      theme: 'minimal-editorial',
+      paperSize: 'letter',
+    });
+    const pdfText = new TextDecoder('latin1').decode(bytes);
+
+    expect(pdfText).toContain('Cr\\350me Br\\373l\\351e');
+    expect(pdfText).toContain('\\311ucalyptus Candle');
+    expect(pdfText).toContain('Pi\\361a & Fa\\347ade \\334ber');
+  });
+
+  it('preserves natural aspect ratios in PDF cm transforms for logo & non-square photos AND keeps tagline with logo (DEF-01)', async () => {
+    const logoUrl = makeSyntheticJpegDataUrl(400, 100); // 4:1 wide banner logo
+    const portraitUrl = makeSyntheticJpegDataUrl(200, 400); // 1:2 portrait product photo
+    const landscapeUrl = makeSyntheticJpegDataUrl(400, 200); // 2:1 landscape product photo
+
+    const photoMap = new Map<string, string>([
+      ['user:brand:logo', logoUrl],
+      ['user:sku:p1', portraitUrl],
+      ['user:sku:p2', landscapeUrl],
+    ]);
+
+    const brandWithLogo = {
+      ...SAMPLE_BRAND_INFO,
+      logoPhotoId: 'user:brand:logo',
+      tagline: 'Botanical small-batch home fragrance poured in Oregon',
+    };
+    const skus: InternalSku[] = [
+      { ...SAMPLE_SKUS[0], id: 'p1', photoId: 'user:sku:p1' },
+      { ...SAMPLE_SKUS[1], id: 'p2', photoId: 'user:sku:p2' },
+    ];
+    const catalog: BuyerSafeCatalog = toBuyerSafeCatalog(brandWithLogo, skus, photoMap, { tier: 'pro' });
+
+    for (const theme of ['minimal-editorial', 'boutique-grid', 'compact-table'] as const) {
+      const bytes = await generateBuyerPdfBytes(catalog, { theme, paperSize: 'letter' });
+      const pdfText = new TextDecoder('latin1').decode(bytes);
+
+      // Tagline MUST still render when logo is present
+      expect(pdfText).toContain('Botanical small-batch home fragrance');
+
+      // Extract all image cm transforms: "<w> 0 0 <h> <x> <y> cm\n/<name> Do"
+      const matches = [...pdfText.matchAll(/(\d+\.\d+) 0 0 (\d+\.\d+) (\d+\.\d+) (\d+\.\d+) cm\n\/(Im\d+) Do/g)];
+      // 3 images drawn: Im1 (portrait), Im2 (landscape), Im3 (logo)
+      expect(matches.length).toBeGreaterThanOrEqual(3);
+
+      const byName = new Map(
+        matches.map((m) => [
+          m[5],
+          { w: parseFloat(m[1]), h: parseFloat(m[2]), x: parseFloat(m[3]), y: parseFloat(m[4]) },
+        ])
+      );
+
+      const portrait = byName.get('Im1')!;
+      const landscape = byName.get('Im2')!;
+      const logo = byName.get('Im3')!;
+
+      expect(portrait.w / portrait.h).toBeCloseTo(0.5, 2);
+      expect(landscape.w / landscape.h).toBeCloseTo(2.0, 2);
+      expect(logo.w / logo.h).toBeCloseTo(4.0, 2);
+      // Logo left-aligned at MARGIN_X = 14mm -> 39.69pt
+      expect(logo.x).toBeCloseTo((14 * 72) / 25.4, 1);
+    }
+  });
+
+  it('wraps 60-char brand names within 60% width and stacks extreme prices without collision (DEF-04)', async () => {
+    const longBrand = {
+      ...SAMPLE_BRAND_INFO,
+      brandName: 'The Extraordinarily Grand Artisan Botanical Apothecary Studio Co',
+      logoPhotoId: null,
+    };
+    const extremeSku: InternalSku = {
+      ...SAMPLE_SKUS[0],
+      id: 'ext-1',
+      wholesalePrice: 999999.99,
+      msrp: 1999999.98,
+    };
+    const catalog = toBuyerSafeCatalog(longBrand, [extremeSku], new Map(), { tier: 'pro' });
+
+    for (const theme of ['minimal-editorial', 'boutique-grid', 'compact-table'] as const) {
+      const bytes = await generateBuyerPdfBytes(catalog, { theme, paperSize: 'letter' });
+      const pdfText = new TextDecoder('latin1').decode(bytes);
+      expect(pdfText).toContain('WHOLESALE LINE SHEET');
+      expect(pdfText).toContain('$999999.99');
+      expect(pdfText).toContain('$1999999.98');
+
+      if (theme === 'minimal-editorial') {
+        const wMatch = pdfText.match(/1 0 0 1 (\d+\.\d+) (\d+\.\d+) Tm\n\(W \$999999\.99\) Tj/);
+        const mMatch = pdfText.match(/1 0 0 1 (\d+\.\d+) (\d+\.\d+) Tm\n\(MSRP \$1999999\.98\) Tj/);
+        expect(wMatch).not.toBeNull();
+        expect(mMatch).not.toBeNull();
+        // MSRP stacked onto a second line below Wholesale (lower PDF y-coordinate)
+        expect(parseFloat(mMatch![2])).toBeLessThan(parseFloat(wMatch![2]) - 5);
+      }
+
+      if (theme === 'boutique-grid') {
+        const wMatch = pdfText.match(/1 0 0 1 (\d+\.\d+) (\d+\.\d+) Tm\n\(\$999999\.99\) Tj/);
+        const rMatch = pdfText.match(/1 0 0 1 (\d+\.\d+) (\d+\.\d+) Tm\n\(R \$1999999\.98\) Tj/);
+        expect(wMatch).not.toBeNull();
+        expect(rMatch).not.toBeNull();
+        expect(parseFloat(rMatch![2])).toBeLessThan(parseFloat(wMatch![2]) - 5);
+      }
+    }
+  });
+});
+
+describe('Legal Pages Compliance & Accessibility Checks (BL-1, DEF-08)', () => {
+  it('truthfully discloses cookie-free Cloudflare Web Analytics in /privacy without contradictions (BL-1)', () => {
+    const privacyHtml = renderPrivacyPageHtml(false);
+    expect(privacyHtml).toContain('Cloudflare Web Analytics');
+    expect(privacyHtml).toContain('static.cloudflareinsights.com/beacon.min.js');
+    expect(privacyHtml).toContain('Core Web Vitals');
+    expect(privacyHtml).toContain('cookie-free');
+    expect(privacyHtml).not.toContain('third-party behavioral analytics scripts');
+  });
+
+  it('includes skip-to-content target id="studio-workspace" on /terms, /privacy, and /licenses (DEF-08)', () => {
+    expect(renderTermsPageHtml()).toContain('<main id="studio-workspace" class="legal-shell">');
+    expect(renderPrivacyPageHtml(false)).toContain('<main id="studio-workspace" class="legal-shell">');
+    expect(renderLicensesPageHtml()).toContain('<main id="studio-workspace" class="legal-shell">');
   });
 });
