@@ -1,14 +1,14 @@
-/* StockistSheet warm editorial cream/terracotta theme preset for checkout-kit.css */
+/* StockistSheet warm editorial parchment & deep forest theme preset for checkout-kit.css */
 :root {
   --rl-ck-bg: #faf8f4;
-  --rl-ck-surface: #f6f3ee;
+  --rl-ck-surface: #f3efe8;
   --rl-ck-text: #1e1b18;
   --rl-ck-muted: #524b44;
   --rl-ck-border: #e2dbd0;
   --rl-ck-radius: 10px;
-  --rl-ck-accent: #9e3f24;
+  --rl-ck-accent: #3d5245;
   --rl-ck-accent-text: #faf8f4;
   --rl-ck-danger: #9e2a2b;
   --rl-ck-success: #1f5132;
-  --rl-ck-font: "Plus Jakarta Sans", system-ui, sans-serif;
+  --rl-ck-font: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
 }

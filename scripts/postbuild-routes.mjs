@@ -68,6 +68,15 @@ for (const route of routes) {
       /<meta\s+property="og:description"\s+content="[\s\S]*?"\s*\/>/,
       `<meta property="og:description" content="${route.description}" />`
     )
+    .replace(
+      /<meta\s+name="twitter:title"\s+content="[\s\S]*?"\s*\/>/,
+      `<meta name="twitter:title" content="${route.title}" />`
+    )
+    .replace(
+      /<meta\s+name="twitter:description"\s+content="[\s\S]*?"\s*\/>/,
+      `<meta name="twitter:description" content="${route.description}" />`
+    )
+    .replace(/<noscript>[\s\S]*?<\/noscript>/, '')
     .replace('<div id="root"></div>', `<div id="root">${route.bodyHtml}</div>`);
 
   fs.writeFileSync(path.join(distDir, `${route.slug}.html`), html, 'utf8');

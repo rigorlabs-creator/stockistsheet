@@ -46,6 +46,10 @@
 .rl-ck-btn--secondary{background:var(--rl-ck-bg);color:var(--rl-ck-text);border-color:var(--rl-ck-border)}
 .rl-ck-btn--danger{background:var(--rl-ck-bg);color:var(--rl-ck-danger);border-color:#fca5a5}
 .rl-ck-btn:disabled{opacity:.6;cursor:not-allowed}
+.rl-ck-webmail-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:10px;font-size:13.5px;color:var(--rl-ck-muted)}
+.rl-ck-webmail-row strong{color:var(--rl-ck-text);font-weight:600}
+.rl-ck-copy-btn{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:4px 12px;border:1px solid var(--rl-ck-border);border-radius:6px;background:var(--rl-ck-bg);color:var(--rl-ck-text);font-size:13px;font-weight:600;cursor:pointer;transition:.14s}
+.rl-ck-copy-btn:hover{border-color:var(--rl-ck-accent);background:var(--rl-ck-surface)}
 .rl-ck-disclosures,.rl-ck-alert{margin-top:12px}
 .rl-ck-links{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .rl-ck-links a{color:var(--rl-ck-accent);text-decoration:underline;text-underline-offset:2px}

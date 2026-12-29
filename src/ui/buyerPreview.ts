@@ -75,7 +75,8 @@ export function renderBuyerLineSheetHtml(
 
   const ribbonHtml = proPreviewRibbon
     ? `<div class="pro-preview-ribbon notice-brass row-between" style="margin-bottom:12px;">
-        <span>${escHtml(proPreviewRibbon)}</span>
+        <span class="pro-preview-screen-msg">${escHtml(proPreviewRibbon)}</span>
+        <span class="pro-preview-print-msg">PRO PREVIEW — UPGRADE TO EXPORT UNBRANDED</span>
         <button type="button" class="btn btn-primary btn-sm" data-action="open-pro-modal">Unlock Pro ($29)</button>
       </div>`
     : '';
@@ -243,5 +244,5 @@ export function renderBuyerLineSheetHtml(
     })
     .join('');
 
-  return `${ribbonHtml}${pagesHtml}`;
+  return `<div class="buyer-preview-root" data-unpaid-pro-preview="${proPreviewRibbon ? 'true' : 'false'}">${ribbonHtml}${pagesHtml}</div>`;
 }
