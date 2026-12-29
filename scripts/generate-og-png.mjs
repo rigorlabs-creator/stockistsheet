@@ -202,38 +202,38 @@ drawText('LETTER / A4', 546, 434, 2, '#1E1B18');
 drawText('STOCKISTSHEET.RIGORLABS.DEV', 68, 548, 2, '#665E55');
 
 // 5. Right-hand Miniature Sheet Preview Card
-fillRoundedRect(740, 82, 392, 482, 8, '#1E1B18', 22);
-fillRoundedRect(732, 72, 392, 482, 6, '#FFFFFF');
-strokeRoundedRect(732, 72, 392, 482, 6, 2, '#E2DBD0');
+fillRoundedRect(740, 62, 392, 468, 8, '#1E1B18', 22);
+fillRoundedRect(732, 54, 392, 468, 6, '#FFFFFF');
+strokeRoundedRect(732, 54, 392, 468, 6, 2, '#E2DBD0');
 
-drawText('ARTISAN CANDLE CO.', 760, 100, 2, '#1E1B18');
-drawText('2027 WHOLESALE LINE SHEET', 760, 122, 1.5, '#665E55');
-fillRect(760, 140, 336, 2, '#1E1B18');
+drawText('ARTISAN CANDLE CO.', 760, 78, 2, '#1E1B18');
+drawText('2027 WHOLESALE LINE SHEET', 760, 98, 1.5, '#665E55');
+fillRect(760, 116, 336, 2, '#1E1B18');
 
 // 2x2 Product Cards inside sheet
 const cards = [
-  { x: 760, y: 158, bottle: '#8B5124', name: 'HINOKI CANDLE', price: 'W $16 · R $34' },
-  { x: 938, y: 158, bottle: '#53685B', name: 'FIG DIFFUSER', price: 'W $19 · R $40' },
-  { x: 760, y: 318, bottle: '#583318', name: 'LINEN MIST', price: 'W $11 · R $22' },
-  { x: 938, y: 318, bottle: '#C9A978', name: 'BOTANICAL SOAP', price: 'W $5.50 · R $11' },
+  { x: 760, y: 132, bottle: '#8B5124', name: 'HINOKI CANDLE', price: 'W $16 · R $34' },
+  { x: 938, y: 132, bottle: '#53685B', name: 'FIG DIFFUSER', price: 'W $19 · R $40' },
+  { x: 760, y: 286, bottle: '#583318', name: 'LINEN MIST', price: 'W $11 · R $22' },
+  { x: 938, y: 286, bottle: '#C9A978', name: 'BOTANICAL SOAP', price: 'W $5.50 · R $11' },
 ];
 for (const card of cards) {
-  fillRoundedRect(card.x, card.y, 158, 144, 4, '#FAF8F4');
-  strokeRoundedRect(card.x, card.y, 158, 144, 4, 1, '#E2DBD0');
-  fillRoundedRect(card.x + 12, card.y + 12, 134, 68, 3, '#EFE9DF');
-  fillRoundedRect(card.x + 66, card.y + 24, 26, 44, 4, card.bottle);
-  drawText(card.name, card.x + 12, card.y + 94, 1.5, '#1E1B18');
-  drawText(card.price, card.x + 12, card.y + 114, 1.5, '#524B44');
+  fillRoundedRect(card.x, card.y, 158, 140, 4, '#FAF8F4');
+  strokeRoundedRect(card.x, card.y, 158, 140, 4, 1, '#E2DBD0');
+  fillRoundedRect(card.x + 12, card.y + 10, 134, 66, 3, '#EFE9DF');
+  fillRoundedRect(card.x + 66, card.y + 21, 26, 44, 4, card.bottle);
+  drawText(card.name, card.x + 12, card.y + 90, 1.5, '#1E1B18');
+  drawText(card.price, card.x + 12, card.y + 110, 1.5, '#524B44');
 }
 
-fillRect(760, 480, 336, 1, '#E2DBD0');
-drawText('ORDERING & WHOLESALE INFO', 760, 494, 1.5, '#1E1B18');
-drawText('OPENING MIN $250 · SHIPS 5-7 DAYS', 760, 512, 1.2, '#665E55');
+fillRect(760, 442, 336, 1, '#E2DBD0');
+drawText('ORDERING & WHOLESALE INFO', 760, 456, 1.5, '#1E1B18');
+drawText('OPENING MIN $250 · SHIPS 5-7 DAYS', 760, 476, 1.3, '#665E55');
 
-// Floating Margin Pill
-fillRoundedRect(700, 516, 320, 44, 22, '#EAF3EC');
-strokeRoundedRect(700, 516, 320, 44, 22, 2, '#B7D5BF');
-drawText('68.8% DIRECT · 46% MKT', 728, 531, 2, '#1F5132');
+// Floating Margin Pill (positioned cleanly below the sheet card with zero overlap)
+fillRoundedRect(758, 538, 340, 44, 22, '#EAF3EC');
+strokeRoundedRect(758, 538, 340, 44, 22, 2, '#B7D5BF');
+drawText('68.8% DIRECT · 46% MKT', 797, 553, 2, '#1F5132');
 
 // Encode PNG (IHDR + IDAT + IEND)
 function crc32(bytes) {

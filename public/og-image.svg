@@ -24,9 +24,9 @@
   <text x="576" y="450" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" font-weight="600" fill="#1E1B18">US Letter &amp; A4 PDF</text>
   <text x="68" y="562" font-family="monospace" font-size="16" fill="#665E55">stockistsheet.rigorlabs.dev</text>
   <!-- Tilted Miniature Sheet Preview -->
-  <g transform="translate(730 70) rotate(-1.5)">
-    <rect x="6" y="10" width="388" height="488" rx="4" fill="#1E1B18" opacity="0.08"/>
-    <rect width="388" height="488" rx="4" fill="#FFFFFF" stroke="#E2DBD0" stroke-width="1.5"/>
+  <g transform="translate(730 50) rotate(-1.2)">
+    <rect x="6" y="10" width="388" height="474" rx="4" fill="#1E1B18" opacity="0.08"/>
+    <rect width="388" height="474" rx="4" fill="#FFFFFF" stroke="#E2DBD0" stroke-width="1.5"/>
     <text x="28" y="48" font-family="Georgia, serif" font-size="19" font-weight="600" fill="#1E1B18">Artisan Candle &amp; Apothecary Co.</text>
     <text x="28" y="68" font-family="system-ui, sans-serif" font-size="10" letter-spacing="1.4" fill="#665E55">2027 WHOLESALE LINE SHEET</text>
     <line x1="28" y1="84" x2="360" y2="84" stroke="#1E1B18" stroke-width="1"/>
@@ -59,11 +59,11 @@
     <text x="220" y="390" font-family="monospace" font-size="11" font-weight="600" fill="#1E1B18">W $5.50 · MSRP $11.00</text>
     <text x="220" y="406" font-family="system-ui, sans-serif" font-size="9" fill="#665E55">Pack 12 · MOQ 24</text>
 
-    <line x1="28" y1="436" x2="360" y2="436" stroke="#E2DBD0" stroke-width="1"/>
-    <text x="28" y="458" font-family="Georgia, serif" font-size="11" font-weight="600" fill="#1E1B18">Ordering &amp; Wholesale Information</text>
-    <text x="28" y="474" font-family="system-ui, sans-serif" font-size="9" fill="#665E55">Opening Min $250 USD · Reorder $150 USD · Ships 5–7 business days</text>
+    <line x1="28" y1="428" x2="360" y2="428" stroke="#E2DBD0" stroke-width="1"/>
+    <text x="28" y="448" font-family="Georgia, serif" font-size="11" font-weight="600" fill="#1E1B18">Ordering &amp; Wholesale Information</text>
+    <text x="28" y="464" font-family="system-ui, sans-serif" font-size="9" fill="#665E55">Opening Min $250 USD · Reorder $150 USD · Ships 5–7 business days</text>
   </g>
   <!-- Floating Margin Pill -->
-  <rect x="692" y="512" width="286" height="44" rx="22" fill="#EAF3EC" stroke="#B7D5BF" stroke-width="1.5"/>
-  <text x="835" y="539" text-anchor="middle" font-family="monospace" font-size="14" font-weight="600" fill="#1F5132">68.8% Direct · 46.0% Mkt 1st</text>
+  <rect x="758" y="542" width="310" height="44" rx="22" fill="#EAF3EC" stroke="#B7D5BF" stroke-width="1.5"/>
+  <text x="913" y="569" text-anchor="middle" font-family="monospace" font-size="14" font-weight="600" fill="#1F5132">68.8% Direct · 46.0% Mkt 1st</text>
 </svg>

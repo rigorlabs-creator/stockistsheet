@@ -545,6 +545,11 @@ input:disabled { background: #F4EFEA; color: var(--ink-secondary); }
 }
 
 @media (max-width: 640px) {
+  .data-menu-popover {
+    left: 0;
+    right: auto;
+    width: min(270px, calc(100vw - 32px));
+  }
   .value-strip { padding: 12px 0 10px; gap: 8px; }
   .value-strip-subtitle {
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
