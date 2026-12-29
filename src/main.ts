@@ -48,6 +48,7 @@ import {
   NOTICE_4_FREE_FOOTER_DISCLOSURE,
   SEO_FAQS,
 } from './domain/complianceCopy';
+import { applyClampedNumericInput } from './domain/inputSync';
 import {
   compressLocalImageFile,
   deleteLocalMedia,
@@ -57,11 +58,30 @@ import {
 import {
   clearAllLocalData,
   loadWorkspaceState,
+  parseAndNormalizeWorkspaceBackup,
   saveWorkspaceState,
 } from './storage/workspaceStorage';
 import { initCheckoutKit, type CheckoutKitInstance } from './checkout/checkout-kit';
 import { createStockistSheetCheckoutConfig } from './checkout/config';
 import { escHtml, renderBuyerLineSheetHtml } from './ui/buyerPreview';
+import {
+  ICON_ALERT,
+  ICON_ARROW_DOWN,
+  ICON_ARROW_UP,
+  ICON_CHECK,
+  ICON_CHEVRON_DOWN,
+  ICON_CHEVRON_UP,
+  ICON_CLOSE,
+  ICON_COPY,
+  ICON_DOT,
+  ICON_DOWNLOAD,
+  ICON_EYE,
+  ICON_LOCK,
+  ICON_PLUS,
+  ICON_PRINTER,
+  ICON_REFRESH,
+  ICON_STAR,
+} from './ui/icons';
 import {
   BRAND_MARK_SVG,
   renderGlobalFooterHtml,
@@ -73,6 +93,11 @@ import {
 type AppRoute = '/' | '/terms' | '/privacy' | '/licenses';
 type StudioTab = 'catalog' | 'fees' | 'brand';
 type MobilePane = 'studio' | 'preview';
+type SkuFilter = 'all' | 'below-target';
+
+type UndoPayload =
+  | { kind: 'sku'; sku: InternalSku; index: number }
+  | { kind: 'blank'; skus: InternalSku[] };
 
 const ROUTE_META: Record<AppRoute, { title: string; canonical: string }> = {
   '/': {
@@ -119,6 +144,10 @@ const samplePhotoMap = buildSamplePhotoMap();
 let userMediaMap = new Map<string, string>();
 let activeTab: StudioTab = 'catalog';
 let mobilePane: MobilePane = 'studio';
+let skuFilter: SkuFilter = 'all';
+let expandedSkuIds = new Set<string>(state.skus[0] ? [state.skus[0].id] : []);
+let expandedCogsSkuIds = new Set<string>();
+let dataMenuOpen = false;
 let csvModalOpen = false;
 let csvAnalysis: CsvImportAnalysis | null = null;
 let csvMapping: CsvColumnMapping | null = null;
@@ -128,10 +157,11 @@ let csvImportMode: 'replace' | 'append' = 'replace';
 let clearModalOpen = false;
 let privacyJustCleared = false;
 let isExportingPdf = false;
+let lastModalTriggerEl: HTMLElement | null = null;
 let toast: {
   message: string;
   tone: 'ok' | 'warn' | 'error';
-  undo?: { sku: InternalSku; index: number };
+  undo?: UndoPayload;
 } | null = null;
 let toastTimer: number | null = null;
 
@@ -139,6 +169,16 @@ let checkout: CheckoutKitInstance | null = null;
 
 function isPro(): boolean {
   return checkout?.isPro() ?? false;
+}
+
+function isUnpaidProThemePreview(): boolean {
+  return !isPro() && state.selectedTheme !== 'minimal-editorial';
+}
+
+function getProPreviewRibbonText(): string | null {
+  if (!isUnpaidProThemePreview()) return null;
+  const label = state.selectedTheme === 'boutique-grid' ? 'Boutique Grid' : 'Compact Table';
+  return `Previewing ${label} (Pro Theme) — Upgrade once for $29 to export this theme`;
 }
 
 function getCombinedPhotoMap(): Map<string, string> {
@@ -157,7 +197,7 @@ function getBuyerCatalog() {
 function showToast(
   message: string,
   tone: 'ok' | 'warn' | 'error' = 'ok',
-  undo?: { sku: InternalSku; index: number }
+  undo?: UndoPayload
 ) {
   if (toastTimer) window.clearTimeout(toastTimer);
   toast = { message, tone, undo };
@@ -165,7 +205,7 @@ function showToast(
   toastTimer = window.setTimeout(() => {
     toast = null;
     renderToast();
-  }, undo ? 6000 : 4000);
+  }, undo ? 6500 : 4200);
 }
 
 function syncHeadMeta() {
@@ -175,11 +215,34 @@ function syncHeadMeta() {
   if (link) link.href = meta.canonical;
 }
 
+function closeModals(restoreFocus = true) {
+  const wasOpen = csvModalOpen || clearModalOpen;
+  csvModalOpen = false;
+  clearModalOpen = false;
+  if (wasOpen) {
+    renderAll();
+    if (restoreFocus && lastModalTriggerEl && document.contains(lastModalTriggerEl)) {
+      lastModalTriggerEl.focus();
+    }
+    lastModalTriggerEl = null;
+  }
+}
+
+function focusActiveModal() {
+  const modalCard = document.querySelector<HTMLElement>('.modal-backdrop .modal-card');
+  if (!modalCard) return;
+  const firstFocusable = modalCard.querySelector<HTMLElement>(
+    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+  );
+  (firstFocusable || modalCard).focus();
+}
+
 function navigate(next: AppRoute) {
   if (next !== route) {
     window.history.pushState({}, '', next);
     route = next;
   }
+  dataMenuOpen = false;
   privacyJustCleared = false;
   syncHeadMeta();
   renderAll();
@@ -191,27 +254,30 @@ function persistAndRefreshDynamic() {
   refreshLiveRegions();
 }
 
+function isSkuBelowTarget(sku: InternalSku, preset = state.channelPresets[state.activeChannelId]): boolean {
+  const m = computeSkuMetrics(sku, preset, state.guardrails);
+  return (
+    m.channelNetMarginPct === null ||
+    m.channelNetMarginPct < state.guardrails.targetNetMarginPct - 1e-9
+  );
+}
+
 function refreshLiveRegions() {
   const kpiEl = document.getElementById('kpi-ribbon-slot');
   if (kpiEl) kpiEl.innerHTML = renderKpiRibbonInner();
 
   const previewEl = document.getElementById('buyer-preview-slot');
   if (previewEl) {
-    const ribbon =
-      !isPro() && state.selectedTheme !== 'minimal-editorial'
-        ? `Previewing ${
-            state.selectedTheme === 'boutique-grid' ? 'Boutique Grid' : 'Compact Table'
-          } (Pro Theme) — Upgrade once for $29 to export this theme`
-        : null;
+    const unpaid = isUnpaidProThemePreview();
+    previewEl.setAttribute('data-unpaid-pro-preview', unpaid ? 'true' : 'false');
     previewEl.innerHTML = renderBuyerLineSheetHtml(
       getBuyerCatalog(),
       state.selectedTheme,
       state.paperSize,
-      ribbon
+      getProPreviewRibbonText()
     );
   }
 
-  // Update each SKU's live margin health strip & inline validation without destroying active input focus
   const preset = state.channelPresets[state.activeChannelId];
   const sym = state.brand.currencySymbol || '$';
 
@@ -228,6 +294,12 @@ function refreshLiveRegions() {
   const feesImpactEl = document.getElementById('fees-impact-slot');
   if (feesImpactEl) {
     feesImpactEl.innerHTML = renderFeesImpactInner();
+  }
+
+  const belowTargetCount = state.skus.filter((s) => isSkuBelowTarget(s, preset)).length;
+  const belowBtn = document.getElementById('filter-below-target-label');
+  if (belowBtn) {
+    belowBtn.textContent = `Below Target (${belowTargetCount})`;
   }
 
   state.skus.forEach((sku, idx) => {
@@ -255,10 +327,10 @@ function renderSkuValidationInner(sku: InternalSku): string {
   const wExceedsR = sku.msrp > 0 && sku.wholesalePrice > sku.msrp;
   let html = '';
   if (wInvalid) {
-    html += `<div style="margin-top:6px;font-size:11.5px;color:#8A1F21;font-weight:600;">Enter a wholesale price greater than $0.</div>`;
+    html += `<div style="margin-top:6px;font-size:12px;color:#8A1F21;font-weight:600;">Enter a wholesale price greater than $0.</div>`;
   }
   if (wExceedsR) {
-    html += `<div style="margin-top:4px;font-size:11.5px;color:#7A4E0D;">Wholesale exceeds MSRP — check keystone pricing.</div>`;
+    html += `<div style="margin-top:4px;font-size:12px;color:#7A4E0D;">Wholesale exceeds MSRP — check keystone pricing.</div>`;
   }
   return html;
 }
@@ -286,7 +358,7 @@ function renderFeesImpactInner(): string {
   );
 
   return `<section class="card" style="background:#FAF8F4;">
-    <div style="font-size:12px;font-weight:700;margin-bottom:8px;">Illustrative Multi-SKU Opening Order Impact (First ${orderSkus.length} SKUs × 1 Case Pack = <span class="font-mono">${escHtml(formatCurrency(gross, sym))}</span> Gross)</div>
+    <div style="font-size:12.5px;font-weight:700;margin-bottom:8px;">Illustrative Multi-SKU Opening Order Impact (First ${orderSkus.length} SKUs × 1 Case Pack = <span class="font-mono">${escHtml(formatCurrency(gross, sym))}</span> Gross)</div>
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;font-size:12px;">
       <div class="card" style="padding:8px 10px;"><div style="color:#665E55;">Direct Net</div><div class="font-mono" style="font-size:14px;font-weight:700;color:#1F5132;">${escHtml(formatCurrency(directNet, sym))}</div></div>
       <div class="card" style="padding:8px 10px;"><div style="color:#665E55;">${escHtml(active.shortLabel)}</div><div class="font-mono" style="font-size:14px;font-weight:700;">${escHtml(formatCurrency(activeNet, sym))}</div></div>
@@ -308,7 +380,7 @@ function renderKpiRibbonInner(): string {
           : 'pill-danger';
 
   return `
-    <button type="button" class="kpi-chip" data-action="jump-fees">
+    <button type="button" class="kpi-chip kpi-chip-interactive" data-action="jump-fees">
       <div class="kpi-chip-label">Active Channel</div>
       <div class="kpi-chip-val">${escHtml(preset.shortLabel)}</div>
     </button>
@@ -316,10 +388,10 @@ function renderKpiRibbonInner(): string {
       <div class="kpi-chip-label">Avg Net Margin</div>
       <div class="kpi-chip-val font-mono">${escHtml(formatPercent(p.avgNetMarginPct))}</div>
     </div>
-    <div class="kpi-chip">
+    <button type="button" class="kpi-chip kpi-chip-interactive ${skuFilter === 'below-target' ? 'kpi-chip-active' : ''}" data-action="filter-below-target" title="Click to filter SKUs below target margin">
       <div class="kpi-chip-label">Below ${state.guardrails.targetNetMarginPct.toFixed(0)}% Target</div>
       <div class="kpi-chip-val font-mono" style="color:#8A1F21;">${p.belowTargetCount} of ${p.totalActiveSkus}</div>
-    </div>
+    </button>
   `;
 }
 
@@ -337,13 +409,13 @@ function renderSkuMarginStripInner(sku: InternalSku, idx: number, preset = state
   return `
     <div class="row-between">
       <div class="row-wrap" style="gap:6px;">
-        <span class="pill font-mono ${pillClass}">● ${statusText} ${escHtml(formatPercent(m.channelNetMarginPct))} (${escHtml(formatCurrency(m.channelNetProfitPerUnit, sym))}/u)</span>
+        <span class="pill font-mono ${pillClass}">${ICON_DOT} ${statusText} ${escHtml(formatPercent(m.channelNetMarginPct))} (${escHtml(formatCurrency(m.channelNetProfitPerUnit, sym))}/u)</span>
         <span class="pill font-mono ${m.isBelowKeystone ? 'pill-caution' : 'pill-neutral'}" title="Descriptive retail math: MSRP / Wholesale (2.00x = 50% retailer margin)">
-          Retail ${escHtml(formatPercent(m.retailerMarginPct))} (${escHtml(formatKeystone(m.keystoneRatio))})${m.isBelowKeystone ? ' ⚠ <2×' : ''}
+          Retail ${escHtml(formatPercent(m.retailerMarginPct))} (${escHtml(formatKeystone(m.keystoneRatio))})${m.isBelowKeystone ? ` ${ICON_ALERT} &lt;2×` : ''}
         </span>
-        <span class="font-mono" style="font-size:11px;color:#524B44;">Direct ${escHtml(formatPercent(m.directMakerMarginPct))} · Fee ${escHtml(formatCurrency(m.totalChannelFeePerUnit, sym))}/u</span>
+        <span class="font-mono" style="font-size:11.5px;color:#524B44;">Direct ${escHtml(formatPercent(m.directMakerMarginPct))} · Fee ${escHtml(formatCurrency(m.totalChannelFeePerUnit, sym))}/u</span>
       </div>
-      <span style="font-size:10.5px;color:#665E55;">🔒 Private Simulation Only</span>
+      <span class="inline-meta">${ICON_LOCK} Private Simulation Only</span>
     </div>
     ${
       belowTarget
@@ -364,38 +436,91 @@ function renderCatalogTabHtml(): string {
   const preset = state.channelPresets[state.activeChannelId];
   const sym = state.brand.currencySymbol || '$';
 
+  const belowTargetCount = state.skus.filter((s) => isSkuBelowTarget(s, preset)).length;
+  const indexedSkus = state.skus.map((sku, idx) => ({ sku, idx }));
+  const visibleEntries =
+    skuFilter === 'below-target'
+      ? indexedSkus.filter(({ sku }) => isSkuBelowTarget(sku, preset))
+      : indexedSkus;
+
+  const allVisibleExpanded =
+    visibleEntries.length > 0 && visibleEntries.every(({ sku }) => expandedSkuIds.has(sku.id));
+
   let activePos = 0;
-  const skuCardsHtml = state.skus
-    .map((sku, idx) => {
-      if (sku.active) activePos += 1;
-      const excludedFree = !isPro() && sku.active && activePos > FREE_TIER_MAX_SKUS;
+  const activePositions = new Map<string, number>();
+  for (const sku of state.skus) {
+    if (sku.active) {
+      activePos += 1;
+      activePositions.set(sku.id, activePos);
+    }
+  }
+
+  const skuCardsHtml = visibleEntries
+    .map(({ sku, idx }) => {
+      const pos = activePositions.get(sku.id) ?? 0;
+      const excludedFree = !isPro() && sku.active && pos > FREE_TIER_MAX_SKUS;
       const photoUrl = sku.photoId ? (photos.get(sku.photoId) ?? null) : null;
       const m = computeSkuMetrics(sku, preset, state.guardrails);
       const wInvalid = sku.wholesalePrice <= 0;
+      const isExpanded = expandedSkuIds.has(sku.id);
+      const pillClass = m.status === 'healthy' ? 'pill-healthy' : m.status === 'caution' ? 'pill-caution' : 'pill-danger';
+      const statusText = m.status === 'healthy' ? 'Healthy' : m.status === 'caution' ? 'Caution' : 'Danger';
 
-      return `<article class="card" style="${sku.active ? '' : 'opacity:0.7;'}">
+      if (!isExpanded) {
+        return `<article class="card sku-summary-row" data-sku-row="${escHtml(sku.id)}" style="${sku.active ? '' : 'opacity:0.65;'}">
+          <button type="button" class="sku-summary-trigger" data-action="toggle-sku-expand" data-sku-id="${escHtml(sku.id)}" aria-expanded="false">
+            <div class="sku-summary-thumb">
+              ${
+                photoUrl
+                  ? `<img src="${escHtml(photoUrl)}" alt="${escHtml(sku.name || 'Product')}" />`
+                  : `<span class="font-mono" style="font-size:9px;color:#665E55;">IMG</span>`
+              }
+            </div>
+            <div class="sku-summary-ident">
+              <div class="sku-summary-name">
+                <span class="font-mono sku-summary-code">${escHtml(sku.sku || 'SKU')}</span>
+                <strong>${escHtml(sku.name || 'Untitled Product')}</strong>
+                ${excludedFree ? `<span class="pill pill-brass" style="padding:1px 6px;font-size:10px;">Sim Only</span>` : ''}
+              </div>
+              ${sku.variant ? `<div class="sku-summary-variant">${escHtml(sku.variant)}</div>` : ''}
+            </div>
+            <div class="sku-summary-prices font-mono">
+              <span>${escHtml(formatCurrency(sku.wholesalePrice, sym))}</span>
+              <span class="sku-summary-sep">/</span>
+              <span class="sku-summary-msrp">${escHtml(formatCurrency(sku.msrp, sym))}</span>
+            </div>
+            <span class="pill font-mono ${pillClass} sku-summary-pill">${ICON_DOT} ${statusText} ${escHtml(formatPercent(m.channelNetMarginPct))}</span>
+            <span class="sku-summary-edit">Edit ${ICON_CHEVRON_DOWN}</span>
+          </button>
+        </article>`;
+      }
+
+      const showCogsBreakdown = sku.cogsMode === 'breakdown' && expandedCogsSkuIds.has(sku.id);
+
+      return `<article class="card sku-card-expanded" data-sku-row="${escHtml(sku.id)}" style="${sku.active ? '' : 'opacity:0.7;'}">
         <div class="sku-top">
           <div class="photo-slot" data-drop-sku="${escHtml(sku.id)}">
             ${
               photoUrl
                 ? `<img src="${escHtml(photoUrl)}" alt="${escHtml(sku.name || 'Product')}" />`
-                : `<button type="button" data-action="pick-sku-photo" data-sku-id="${escHtml(sku.id)}" style="border:0;background:transparent;font-size:10px;color:#524B44;padding:4px;">+ Photo</button>`
+                : `<button type="button" data-action="pick-sku-photo" data-sku-id="${escHtml(sku.id)}" style="border:0;background:transparent;font-size:10.5px;color:#524B44;padding:4px;">+ Photo</button>`
             }
             <div class="photo-slot-actions">
               <button type="button" data-action="pick-sku-photo" data-sku-id="${escHtml(sku.id)}" aria-label="Replace photo for ${escHtml(sku.name || sku.sku)}">Edit</button>
               ${
                 photoUrl
-                  ? `<button type="button" data-action="remove-sku-photo" data-sku-id="${escHtml(sku.id)}" aria-label="Remove photo for ${escHtml(sku.name || sku.sku)}" style="color:#8A1F21;">×</button>`
+                  ? `<button type="button" data-action="remove-sku-photo" data-sku-id="${escHtml(sku.id)}" aria-label="Remove photo for ${escHtml(sku.name || sku.sku)}" style="color:#8A1F21;">${ICON_CLOSE}</button>`
                   : ''
               }
             </div>
+            <button type="button" class="photo-touch-badge" data-action="pick-sku-photo" data-sku-id="${escHtml(sku.id)}" aria-label="Edit photo for ${escHtml(sku.name || sku.sku)}">Edit</button>
           </div>
 
           <div style="min-width:0;flex:1;" class="stack">
             <div class="row-between">
               <div class="row-wrap">
-                <input type="text" class="font-mono" value="${escHtml(sku.sku)}" data-sku-field="sku" data-idx="${idx}" aria-label="SKU Code" style="width:118px;padding:4px 7px;font-size:12px;" />
-                <label class="row-wrap" style="font-size:11.5px;color:#524B44;gap:4px;cursor:pointer;">
+                <input type="text" class="font-mono" value="${escHtml(sku.sku)}" data-sku-field="sku" data-idx="${idx}" aria-label="SKU Code" style="width:124px;padding:4px 8px;font-size:12.5px;" />
+                <label class="row-wrap" style="font-size:12px;color:#524B44;gap:5px;cursor:pointer;">
                   <input type="checkbox" ${sku.active ? 'checked' : ''} data-sku-field="active" data-idx="${idx}" style="width:auto;" /> Active
                 </label>
                 ${
@@ -404,16 +529,17 @@ function renderCatalogTabHtml(): string {
                     : ''
                 }
               </div>
-              <div class="row-wrap" style="gap:2px;">
-                <button type="button" class="btn-icon" ${idx === 0 ? 'disabled' : ''} data-action="move-sku" data-idx="${idx}" data-dir="-1" aria-label="Move SKU up">↑</button>
-                <button type="button" class="btn-icon" ${idx === state.skus.length - 1 ? 'disabled' : ''} data-action="move-sku" data-idx="${idx}" data-dir="1" aria-label="Move SKU down">↓</button>
-                <button type="button" class="btn-icon" data-action="dup-sku" data-idx="${idx}" aria-label="Duplicate SKU">⧉</button>
-                <button type="button" class="btn-icon" data-action="del-sku" data-idx="${idx}" aria-label="Delete SKU" style="color:#8A1F21;">✕</button>
+              <div class="sku-card-actions">
+                <button type="button" class="btn-icon" ${idx === 0 ? 'disabled' : ''} data-action="move-sku" data-idx="${idx}" data-dir="-1" aria-label="Move SKU up">${ICON_ARROW_UP}</button>
+                <button type="button" class="btn-icon" ${idx === state.skus.length - 1 ? 'disabled' : ''} data-action="move-sku" data-idx="${idx}" data-dir="1" aria-label="Move SKU down">${ICON_ARROW_DOWN}</button>
+                <button type="button" class="btn-icon" data-action="dup-sku" data-idx="${idx}" aria-label="Duplicate SKU">${ICON_COPY}</button>
+                <button type="button" class="btn-icon btn-icon-danger" data-action="del-sku" data-idx="${idx}" aria-label="Delete SKU">${ICON_CLOSE}</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-action="toggle-sku-expand" data-sku-id="${escHtml(sku.id)}" aria-expanded="true" aria-label="Collapse SKU row">Done ${ICON_CHEVRON_UP}</button>
               </div>
             </div>
 
             <div class="grid-2">
-              <input type="text" value="${escHtml(sku.name)}" placeholder="Product Name" data-sku-field="name" data-idx="${idx}" aria-label="Product Name" style="font-weight:600;" />
+              <input type="text" value="${escHtml(sku.name)}" placeholder="Product Name" data-sku-field="name" data-sku-name-input="${escHtml(sku.id)}" data-idx="${idx}" aria-label="Product Name" style="font-weight:600;" />
               <input type="text" value="${escHtml(sku.variant)}" placeholder="Variant / Size" data-sku-field="variant" data-idx="${idx}" aria-label="Variant or Size" />
             </div>
           </div>
@@ -422,8 +548,15 @@ function renderCatalogTabHtml(): string {
         <div class="sku-num-grid">
           <div class="field-box field-box-private">
             <div class="row-between" style="margin-bottom:4px;">
-              <label style="margin:0;">🔒 COGS (${escHtml(sym)})</label>
-              <button type="button" data-action="toggle-cogs-mode" data-idx="${idx}" style="border:0;background:transparent;padding:0;font-size:10px;font-weight:700;text-decoration:underline;color:#78501A;">${sku.cogsMode === 'flat' ? 'Split' : 'Flat'}</button>
+              <label style="margin:0;display:inline-flex;align-items:center;gap:4px;">${ICON_LOCK} COGS (${escHtml(sym)})</label>
+              <div class="row-wrap" style="gap:6px;">
+                ${
+                  sku.cogsMode === 'breakdown'
+                    ? `<button type="button" data-action="toggle-cogs-panel" data-sku-id="${escHtml(sku.id)}" style="border:0;background:transparent;padding:0;font-size:10.5px;font-weight:700;text-decoration:underline;color:#78501A;">${showCogsBreakdown ? 'Hide Split' : 'Edit Split'}</button>
+                       <button type="button" data-action="toggle-cogs-mode" data-idx="${idx}" style="border:0;background:transparent;padding:0;font-size:10.5px;font-weight:600;color:#665E55;">Flat</button>`
+                    : `<button type="button" data-action="toggle-cogs-mode" data-idx="${idx}" style="border:0;background:transparent;padding:0;font-size:10.5px;font-weight:700;text-decoration:underline;color:#78501A;">Split</button>`
+                }
+              </div>
             </div>
             <input type="number" min="0" step="0.05" value="${sku.cogsMode === 'breakdown' ? m.effectiveUnitCogs : sku.unitCogs}" ${sku.cogsMode === 'breakdown' ? 'disabled' : ''} data-sku-field="unitCogs" data-idx="${idx}" data-sku-cogs-display="${escHtml(sku.id)}" aria-label="Private Unit COGS" />
           </div>
@@ -436,7 +569,7 @@ function renderCatalogTabHtml(): string {
           <div class="field-box">
             <div class="row-between" style="margin-bottom:4px;">
               <label style="margin:0;">MSRP (${escHtml(sym)})</label>
-              <button type="button" data-action="snap-keystone" data-idx="${idx}" title="Snap MSRP to 2.00x Keystone" style="border:0;background:transparent;padding:0;font-size:10px;font-weight:700;color:#3D5245;">2×</button>
+              <button type="button" data-action="snap-keystone" data-idx="${idx}" title="Snap MSRP to 2.00x Keystone" style="border:0;background:transparent;padding:0;font-size:10.5px;font-weight:700;color:#3D5245;">2×</button>
             </div>
             <input type="number" min="0" step="0.5" value="${sku.msrp}" data-sku-field="msrp" data-idx="${idx}" aria-label="MSRP" />
           </div>
@@ -453,17 +586,17 @@ function renderCatalogTabHtml(): string {
         </div>
 
         ${
-          sku.cogsMode === 'breakdown'
+          showCogsBreakdown
             ? `<div class="cogs-breakdown-grid">
-                <div>
+                <div class="cogs-bd-item">
                   <label class="field-label" style="color:#8A1F21;">Materials (${escHtml(sym)})</label>
                   <input type="number" min="0" step="0.05" class="font-mono" value="${sku.cogsBreakdown.materials}" data-sku-breakdown="materials" data-idx="${idx}" />
                 </div>
-                <div>
+                <div class="cogs-bd-item">
                   <label class="field-label" style="color:#8A1F21;">Packaging (${escHtml(sym)})</label>
                   <input type="number" min="0" step="0.05" class="font-mono" value="${sku.cogsBreakdown.packaging}" data-sku-breakdown="packaging" data-idx="${idx}" />
                 </div>
-                <div>
+                <div class="cogs-bd-item">
                   <label class="field-label" style="color:#8A1F21;">Labor (${escHtml(sym)})</label>
                   <input type="number" min="0" step="0.05" class="font-mono" value="${sku.cogsBreakdown.labor}" data-sku-breakdown="labor" data-idx="${idx}" />
                 </div>
@@ -480,42 +613,57 @@ function renderCatalogTabHtml(): string {
     })
     .join('');
 
-  return `<div class="stack">
-    <div class="row-between">
-      <div class="row-wrap">
-        <button type="button" class="btn btn-primary" data-action="add-sku">+ Add SKU</button>
+  return `<div class="stack" id="sku-ledger-list">
+    <div class="ledger-utility-bar">
+      <div class="row-wrap" style="gap:8px;">
+        <button type="button" class="btn btn-primary" data-action="add-sku">${ICON_PLUS} Add SKU</button>
         <button type="button" class="btn btn-outline" data-action="open-csv-import">Import CSV ${!isPro() ? '<span class="pill pill-brass" style="padding:1px 6px;font-size:9.5px;">PRO</span>' : ''}</button>
       </div>
-      <button type="button" class="btn btn-ghost btn-sm" data-action="load-sample">↺ Load Sample Catalog</button>
+      <div class="row-wrap" style="gap:8px;">
+        <div class="filter-segmented" role="group" aria-label="Filter SKUs by margin health">
+          <button type="button" class="${skuFilter === 'all' ? 'active' : ''}" data-action="set-sku-filter" data-filter="all">All (${state.skus.length})</button>
+          <button type="button" class="${skuFilter === 'below-target' ? 'active' : ''}" data-action="set-sku-filter" data-filter="below-target"><span id="filter-below-target-label">Below Target (${belowTargetCount})</span></button>
+        </div>
+        ${
+          visibleEntries.length > 0
+            ? `<button type="button" class="btn btn-ghost btn-sm" data-action="toggle-expand-all">${allVisibleExpanded ? 'Collapse All' : 'Expand All'}</button>`
+            : ''
+        }
+      </div>
     </div>
 
     <div class="card row-between" style="background:#FAF8F4;padding:8px 12px;">
       <div class="row-wrap" style="gap:6px;">
-        <span style="font-size:11.5px;font-weight:700;color:#524B44;">Channel:</span>
+        <span style="font-size:12px;font-weight:700;color:#524B44;">Channel:</span>
         ${CHANNEL_ORDER.map((cid) => {
           const p = state.channelPresets[cid];
           const active = cid === state.activeChannelId;
-          return `<button type="button" data-action="select-channel" data-channel="${cid}" class="pill" style="cursor:pointer;${
+          return `<button type="button" data-action="select-channel" data-channel="${cid}" class="pill channel-pill" style="cursor:pointer;${
             active
               ? 'background:#3D5245;border-color:#3D5245;color:#FAF8F4;'
               : 'background:#fff;color:#524B44;'
           }">${escHtml(p.shortLabel)}</button>`;
         }).join('')}
       </div>
-      <button type="button" data-action="jump-fees" style="border:0;background:transparent;font-size:11.5px;font-weight:700;color:#3D5245;text-decoration:underline;">Edit Rates</button>
+      <button type="button" data-action="jump-fees" style="border:0;background:transparent;font-size:12px;font-weight:700;color:#3D5245;text-decoration:underline;">Edit Rates</button>
     </div>
 
     ${
       state.skus.length === 0
         ? `<div class="card" style="text-align:center;padding:34px 20px;border-style:dashed;border-color:#C7BDB0;">
-            <h2 class="font-serif" style="margin:0;font-size:18px;">Your wholesale catalog is empty</h2>
-            <p style="margin:8px auto 14px;max-width:420px;font-size:13px;color:#524B44;">Add your first product row manually, import a Shopify/Etsy CSV (Pro), or load the sample Artisan Candle &amp; Apothecary Co. catalog.</p>
+            <h2 class="font-serif" style="margin:0;font-size:19px;">Your wholesale catalog is empty</h2>
+            <p style="margin:8px auto 14px;max-width:420px;font-size:13.5px;color:#524B44;">Add your first product row manually, import a Shopify/Etsy CSV (Pro), or load the sample Artisan Candle &amp; Apothecary Co. catalog.</p>
             <div class="row-wrap" style="justify-content:center;">
-              <button type="button" class="btn btn-primary" data-action="add-sku">+ Add First SKU</button>
+              <button type="button" class="btn btn-primary" data-action="add-sku">${ICON_PLUS} Add First SKU</button>
               <button type="button" class="btn btn-outline" data-action="load-sample">Load Sample Apothecary Catalog</button>
             </div>
           </div>`
-        : skuCardsHtml
+        : visibleEntries.length === 0
+          ? `<div class="card" style="text-align:center;padding:28px 20px;">
+              <p style="margin:0 0 12px;font-size:14px;color:#1F5132;font-weight:600;">All ${state.skus.length} SKUs meet your ${state.guardrails.targetNetMarginPct.toFixed(0)}% net margin target on ${escHtml(preset.shortLabel)}.</p>
+              <button type="button" class="btn btn-outline btn-sm" data-action="set-sku-filter" data-filter="all">Show All SKUs</button>
+            </div>`
+          : skuCardsHtml
     }
   </div>`;
 }
@@ -527,10 +675,10 @@ function renderFeesTabHtml(): string {
   return `<div class="stack">
     <div class="row-between">
       <div>
-        <h2 class="font-serif" style="margin:0;font-size:18px;">Channel Fee Presets (Editable Estimates)</h2>
-        <p style="margin:2px 0 0;font-size:12.5px;color:#524B44;">Plain-text illustrative presets. Edit any commission, order fee, or payout rate below.</p>
+        <h2 class="font-serif" style="margin:0;font-size:19px;">Channel Fee Presets (Editable Estimates)</h2>
+        <p style="margin:2px 0 0;font-size:13px;color:#524B44;">Plain-text illustrative presets. Edit any commission, order fee, or payout rate below.</p>
       </div>
-      <button type="button" class="btn btn-outline btn-sm" data-action="reset-presets">↺ Reset Defaults</button>
+      <button type="button" class="btn btn-outline btn-sm" data-action="reset-presets">${ICON_REFRESH} Reset Defaults</button>
     </div>
 
     <div class="preset-grid">
@@ -539,18 +687,18 @@ function renderFeesTabHtml(): string {
         const sel = cid === state.activeChannelId;
         return `<button type="button" class="preset-card ${sel ? 'selected' : ''}" data-action="select-channel" data-channel="${cid}">
           <div class="row-between">
-            <strong style="font-size:13px;">${escHtml(p.label)}</strong>
+            <strong style="font-size:13.5px;">${escHtml(p.label)}</strong>
             ${sel ? `<span class="pill" style="background:#3D5245;border-color:#3D5245;color:#FAF8F4;font-size:10px;">Active</span>` : ''}
           </div>
           <div id="preset-summary-${cid}" class="font-mono" style="margin-top:6px;font-size:11.5px;color:#524B44;">${renderPresetSummaryInner(p, sym)}</div>
-          <div style="margin-top:4px;font-size:11px;color:#665E55;">${escHtml(p.description)}</div>
+          <div style="margin-top:4px;font-size:11.5px;color:#665E55;">${escHtml(p.description)}</div>
         </button>`;
       }).join('')}
     </div>
 
     <section class="card stack">
       <div class="row-between">
-        <strong style="font-size:14px;">Edit Rates: ${escHtml(active.shortLabel)}</strong>
+        <strong style="font-size:14.5px;">Edit Rates: ${escHtml(active.shortLabel)}</strong>
         <span class="pill pill-neutral">User-Editable Estimate</span>
       </div>
       <div class="grid-4">
@@ -575,15 +723,15 @@ function renderFeesTabHtml(): string {
       <div class="grid-2" style="border-top:1px solid #EFEAE2;padding-top:12px;">
         <div class="stack" style="gap:6px;">
           <div class="field-label" style="margin:0;">Flat-Fee Amortization Basis</div>
-          <label class="row-wrap" style="font-size:12.5px;cursor:pointer;">
+          <label class="row-wrap" style="font-size:13px;cursor:pointer;">
             <input type="radio" name="amort-mode" value="sku_moq" ${state.guardrails.flatFeeAmortizationMode === 'sku_moq' ? 'checked' : ''} data-guardrail="flatFeeAmortizationMode" style="width:auto;" />
             <span>Per-SKU MOQ (conservative)</span>
           </label>
-          <label class="row-wrap" style="font-size:12.5px;cursor:pointer;">
+          <label class="row-wrap" style="font-size:13px;cursor:pointer;">
             <input type="radio" name="amort-mode" value="assumed_order_units" ${state.guardrails.flatFeeAmortizationMode === 'assumed_order_units' ? 'checked' : ''} data-guardrail="flatFeeAmortizationMode" style="width:auto;" />
             <span>Assumed Order:</span>
-            <input type="number" min="1" max="10000" class="font-mono" value="${state.guardrails.assumedOpeningOrderUnits}" data-guardrail="assumedOpeningOrderUnits" style="width:68px;padding:3px 6px;" />
-            <span style="font-size:11.5px;color:#665E55;">units</span>
+            <input type="number" min="1" max="10000" class="font-mono" value="${state.guardrails.assumedOpeningOrderUnits}" data-guardrail="assumedOpeningOrderUnits" style="width:74px;padding:4px 6px;" />
+            <span style="font-size:12px;color:#665E55;">units</span>
           </label>
         </div>
         <div class="grid-2">
@@ -616,8 +764,8 @@ function renderBrandTabHtml(): string {
   return `<div class="stack">
     <section class="card stack">
       <div>
-        <h2 class="font-serif" style="margin:0;font-size:18px;">Brand Header &amp; Local Logo</h2>
-        <p style="margin:2px 0 0;font-size:12.5px;color:#524B44;">Appears on your buyer-facing line sheet. Uploaded logos stay strictly in your browser&apos;s IndexedDB.</p>
+        <h2 class="font-serif" style="margin:0;font-size:19px;">Brand Header &amp; Local Logo</h2>
+        <p style="margin:2px 0 0;font-size:13px;color:#524B44;">Appears on your buyer-facing line sheet. Uploaded logos stay strictly in your browser&apos;s IndexedDB.</p>
       </div>
       <div class="grid-2">
         <div>
@@ -660,7 +808,7 @@ function renderBrandTabHtml(): string {
               ? `<img src="${escHtml(logoUrl)}" alt="Brand logo" style="height:38px;max-width:130px;object-fit:contain;background:#fff;border:1px solid #E2DBD0;border-radius:4px;padding:3px;" />`
               : `<div style="height:38px;width:88px;border:1px dashed #948A7E;background:#fff;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:11px;color:#665E55;">No Logo</div>`
           }
-          <div style="font-size:12px;"><strong style="display:block;">Local Brand Logo (Optional)</strong><span style="font-size:11px;color:#665E55;">Resized locally (max 480×160 px). Falls back to serif wordmark.</span></div>
+          <div style="font-size:12.5px;"><strong style="display:block;">Local Brand Logo (Optional)</strong><span style="font-size:11.5px;color:#665E55;">PNG, JPG, WebP, or SVG (max 480×160 px, transparency preserved).</span></div>
         </div>
         <div class="row-wrap">
           <button type="button" class="btn btn-outline btn-sm" data-action="pick-brand-logo">${logoUrl ? 'Replace Logo' : 'Upload Logo'}</button>
@@ -671,8 +819,8 @@ function renderBrandTabHtml(): string {
 
     <section class="card stack">
       <div>
-        <h2 class="font-serif" style="margin:0;font-size:18px;">Ordering &amp; Wholesale Information</h2>
-        <p style="margin:2px 0 0;font-size:12.5px;color:#524B44;">Strictly 6 concise operational fields rendered under <strong>Ordering &amp; Wholesale Information</strong> on your line sheet.</p>
+        <h2 class="font-serif" style="margin:0;font-size:19px;">Ordering &amp; Wholesale Information</h2>
+        <p style="margin:2px 0 0;font-size:13px;color:#524B44;">Strictly 6 concise operational fields rendered under <strong>Ordering &amp; Wholesale Information</strong> on your line sheet.</p>
       </div>
       <div class="grid-2">
         <div>
@@ -727,19 +875,19 @@ function renderCsvModalHtml(): string {
   ];
 
   return `<div class="modal-backdrop" data-modal-backdrop="csv" role="dialog" aria-modal="true" aria-labelledby="csv-modal-title">
-    <div class="modal-card modal-card-lg stack">
+    <div class="modal-card modal-card-lg stack" tabindex="-1">
       <div class="row-between">
         <div>
           <h2 id="csv-modal-title" class="font-serif" style="margin:0;font-size:20px;">Import Shopify, Etsy, or Generic Product CSV</h2>
-          <p style="margin:2px 0 0;font-size:12.5px;color:#524B44;">Parsed 100% locally in your browser. Zero server uploads; remote image URLs are ignored.</p>
+          <p style="margin:2px 0 0;font-size:13px;color:#524B44;">Parsed 100% locally in your browser. Zero server uploads; remote image URLs are ignored.</p>
         </div>
-        <button type="button" class="btn-icon" data-action="close-modals" aria-label="Close CSV dialog">✕</button>
+        <button type="button" class="btn-icon modal-close-btn" data-action="close-modals" aria-label="Close CSV dialog">${ICON_CLOSE}</button>
       </div>
       ${
         !csvAnalysis || !csvMapping || !mapped
           ? `<div style="border:2px dashed #C7BDB0;background:#FAF8F4;border-radius:10px;padding:34px 18px;text-align:center;">
               <p style="margin:0;font-weight:700;">Choose a Shopify, Etsy, or Generic Wholesale CSV file</p>
-              <p style="margin:6px auto 14px;max-width:440px;font-size:12px;color:#665E55;">Auto-detects format and provides an interactive column mapper and 5-row preview before import.</p>
+              <p style="margin:6px auto 14px;max-width:440px;font-size:12.5px;color:#665E55;">Auto-detects format and provides an interactive column mapper and 5-row preview before import.</p>
               <button type="button" class="btn btn-primary" data-action="pick-csv-file">Choose CSV File</button>
               ${csvError ? `<p role="alert" style="margin-top:10px;color:#8A1F21;font-size:12.5px;font-weight:600;">${escHtml(csvError)}</p>` : ''}
             </div>`
@@ -773,7 +921,7 @@ function renderCsvModalHtml(): string {
                   <strong style="color:#1F5132;">${mapped.validRows.length} valid rows ready</strong>
                   ${mapped.skippedRows.length > 0 ? `<span style="color:#7A4E0D;"> · ${mapped.skippedRows.length} skipped</span>` : ''}
                 </div>
-                <div class="row-wrap" style="font-size:12px;">
+                <div class="row-wrap" style="font-size:12.5px;">
                   <label class="row-wrap" style="gap:4px;cursor:pointer;"><input type="radio" name="csv-mode" value="replace" ${csvImportMode === 'replace' ? 'checked' : ''} data-csv-mode="replace" style="width:auto;" /> Replace Catalog</label>
                   <label class="row-wrap" style="gap:4px;cursor:pointer;"><input type="radio" name="csv-mode" value="append" ${csvImportMode === 'append' ? 'checked' : ''} data-csv-mode="append" style="width:auto;" /> Append</label>
                 </div>
@@ -811,12 +959,12 @@ function renderCsvModalHtml(): string {
 function renderClearModalHtml(): string {
   if (!clearModalOpen) return '';
   return `<div class="modal-backdrop" data-modal-backdrop="clear" role="dialog" aria-modal="true" aria-labelledby="clear-title">
-    <div class="modal-card stack" style="max-width:460px;border-color:#DF9D98;">
+    <div class="modal-card stack" style="max-width:460px;border-color:#DF9D98;" tabindex="-1">
       <div class="row-between">
         <h2 id="clear-title" class="font-serif" style="margin:0;font-size:19px;color:#8A1F21;">Clear all local StockistSheet data?</h2>
-        <button type="button" class="btn-icon" data-action="close-modals" aria-label="Close confirmation">✕</button>
+        <button type="button" class="btn-icon modal-close-btn" data-action="close-modals" aria-label="Close confirmation">${ICON_CLOSE}</button>
       </div>
-      <p style="margin:0;font-size:13.5px;color:#524B44;line-height:1.55;">This permanently deletes your saved SKU catalog, pricing presets, brand ordering info, license key (<code>localStorage</code>), and all locally stored product photos and logos (<code>IndexedDB</code>) on this browser. Export a JSON backup first if you want to keep a copy.</p>
+      <p style="margin:0;font-size:14px;color:#524B44;line-height:1.55;">This permanently deletes your saved SKU catalog, pricing presets, brand ordering info, license key (<code>localStorage</code>), and all locally stored product photos and logos (<code>IndexedDB</code>) on this browser. Export a JSON backup first if you want to keep a copy.</p>
       <div class="row-wrap" style="justify-content:flex-end;">
         <button type="button" class="btn btn-outline" data-action="close-modals">Cancel</button>
         <button type="button" class="btn btn-danger-solid" data-action="confirm-clear-data">Yes, Permanently Clear Local Data</button>
@@ -848,19 +996,22 @@ function renderToast() {
 function renderStudioMainHtml(): string {
   const activeCount = state.skus.filter((s) => s.active).length;
   const preset = state.channelPresets[state.activeChannelId];
-  const ribbon =
-    !isPro() && state.selectedTheme !== 'minimal-editorial'
-      ? `Previewing ${
-          state.selectedTheme === 'boutique-grid' ? 'Boutique Grid' : 'Compact Table'
-        } (Pro Theme) — Upgrade once for $29 to export this theme`
-      : null;
+  const unpaidProPreview = isUnpaidProThemePreview();
+  const ribbon = getProPreviewRibbonText();
 
   return `<main id="studio-workspace" class="container">
     <section class="studio-chrome value-strip">
-      <div>
-        <div class="eyebrow">100% Browser-Local • Zero Login • Private COGS Stay on Your Device</div>
+      <div class="value-strip-copy">
+        <div class="value-strip-eyebrow-row">
+          <div class="eyebrow">100% Browser-Local · Zero Login · Private COGS Stay on Your Device</div>
+          <nav class="value-jump-links" aria-label="Page sections">
+            <a href="#pricing">Pricing</a>
+            <span aria-hidden="true">·</span>
+            <a href="#faq">FAQ</a>
+          </nav>
+        </div>
         <h1>Wholesale Margin Simulator &amp; Instant Boutique PDF Line Sheet Studio</h1>
-        <p>Audit your landed COGS against 50% retailer keystone margins and editable marketplace commissions—then export a clean, buyer-safe PDF line sheet with your private cost data automatically stripped.</p>
+        <p class="value-strip-subtitle">Audit landed COGS against 50% keystone margins and editable marketplace fees—then export a buyer-safe PDF line sheet with private costs automatically stripped.</p>
       </div>
       <div id="kpi-ribbon-slot" class="kpi-ribbon" aria-live="polite">${renderKpiRibbonInner()}</div>
     </section>
@@ -877,16 +1028,16 @@ function renderStudioMainHtml(): string {
         <div class="tabs-bar" role="tablist" aria-label="Studio workspace sections">
           <button type="button" role="tab" aria-selected="${activeTab === 'catalog'}" class="${activeTab === 'catalog' ? 'active' : ''}" data-action="studio-tab" data-tab="catalog">Catalog &amp; Margins (${state.skus.length})</button>
           <button type="button" role="tab" aria-selected="${activeTab === 'fees'}" class="${activeTab === 'fees' ? 'active' : ''}" data-action="studio-tab" data-tab="fees"><span id="fees-tab-label">Channel Fees (${preset.commissionPct.toFixed(0)}%)</span></button>
-          <button type="button" role="tab" aria-selected="${activeTab === 'brand'}" class="${activeTab === 'brand' ? 'active' : ''}" data-action="studio-tab" data-tab="brand">Brand &amp; Ordering (6)</button>
+          <button type="button" role="tab" aria-selected="${activeTab === 'brand'}" class="${activeTab === 'brand' ? 'active' : ''}" data-action="studio-tab" data-tab="brand">Brand &amp; Ordering</button>
         </div>
         ${activeTab === 'catalog' ? renderCatalogTabHtml() : activeTab === 'fees' ? renderFeesTabHtml() : renderBrandTabHtml()}
       </section>
 
-      <section class="preview-sticky stack ${mobilePane === 'studio' ? 'pane-hidden-mobile' : ''}">
-        <div>
+      <section class="preview-sticky ${mobilePane === 'studio' ? 'pane-hidden-mobile' : ''}">
+        <div class="preview-frame">
           <div class="preview-toolbar">
             <div class="row-between">
-              <span class="pill pill-healthy">👁 Buyer View · COGS Stripped</span>
+              <span class="pill pill-healthy">${ICON_EYE} Buyer View · COGS Stripped</span>
               <div class="row-wrap" style="background:#fff;border:1px solid #C7BDB0;border-radius:6px;padding:2px;gap:2px;">
                 <button type="button" class="btn btn-sm ${state.paperSize === 'letter' ? 'btn-primary' : 'btn-ghost'}" data-action="paper-size" data-size="letter">US Letter</button>
                 <button type="button" class="btn btn-sm ${state.paperSize === 'a4' ? 'btn-primary' : 'btn-ghost'}" data-action="paper-size" data-size="a4">A4</button>
@@ -912,57 +1063,61 @@ function renderStudioMainHtml(): string {
 
           ${
             !isPro()
-              ? `<div class="free-disclosure-banner notice-brass" style="border-radius:0;border-top:0;">
-                  <div class="row-between">
-                    <span>${escHtml(NOTICE_4_FREE_FOOTER_DISCLOSURE)}</span>
-                    <button type="button" data-action="open-pro-modal" style="border:0;background:transparent;font-weight:700;color:#78501A;text-decoration:underline;">Unlock Pro ($29)</button>
+              ? `<div class="free-disclosure-banner notice-brass">
+                  <div class="free-disclosure-row">
+                    <span>${escHtml(NOTICE_4_FREE_FOOTER_DISCLOSURE)}${
+                      activeCount > FREE_TIER_MAX_SKUS
+                        ? ` <strong>(${FREE_TIER_MAX_SKUS} of ${activeCount} active SKUs in Free PDF)</strong>`
+                        : ''
+                    }</span>
+                    <button type="button" class="free-disclosure-cta" data-action="open-pro-modal">Unlock Pro ($29)</button>
                   </div>
-                  ${
-                    activeCount > FREE_TIER_MAX_SKUS
-                      ? `<div style="margin-top:4px;font-weight:600;color:#78501A;">Free PDF exports include your first ${FREE_TIER_MAX_SKUS} active SKUs (${activeCount - FREE_TIER_MAX_SKUS} additional SKUs excluded). Unlock Pro ($29 one-time) to export all ${activeCount} SKUs.</div>`
-                      : ''
-                  }
                 </div>`
               : ''
           }
 
-          <div id="buyer-preview-slot" class="paper-tray">
+          <div id="buyer-preview-slot" class="paper-tray" data-unpaid-pro-preview="${unpaidProPreview ? 'true' : 'false'}">
             ${renderBuyerLineSheetHtml(getBuyerCatalog(), state.selectedTheme, state.paperSize, ribbon)}
+          </div>
+
+          <div class="buyer-export-dock export-bar">
+            <div class="row-between" style="margin-bottom:6px;">
+              <div class="row-wrap" style="gap:8px;">
+                <strong style="font-size:13.5px;">Buyer-Safe Exports</strong>
+                <span class="pill pill-healthy">${ICON_CHECK} Zero COGS / Margin Data</span>
+              </div>
+              <span class="buyer-export-note">Private COGS and maker margins are automatically stripped before export. Always review your file before sending.</span>
+            </div>
+            <div class="row-wrap" style="gap:8px;">
+              <button type="button" class="btn btn-primary" ${isExportingPdf ? 'disabled aria-busy="true"' : ''} data-action="export-buyer-pdf">${ICON_DOWNLOAD} ${isExportingPdf ? 'Generating Buyer PDF…' : 'Download Buyer PDF'}</button>
+              <button type="button" class="btn btn-outline" data-action="print-pdf">${ICON_PRINTER} Print / Save PDF</button>
+              <button type="button" class="btn ${isPro() ? 'btn-outline' : 'btn-brass'}" data-action="export-buyer-csv">Buyer CSV ${!isPro() ? '<strong>PRO</strong>' : ''}</button>
+            </div>
           </div>
         </div>
 
-        <div class="export-bar stack">
-          <section class="card stack" style="border-color:#C7BDB0;">
-            <div class="row-between">
-              <strong style="font-size:14px;">Buyer-Safe Exports</strong>
-              <span class="pill pill-healthy">✓ Zero COGS / Margin Data</span>
+        <section class="quarantine-card export-bar" aria-label="Private Internal Margin Audit Export">
+          <div class="quarantine-row">
+            <div class="quarantine-copy">
+              <span class="pill pill-crimson-solid">${ICON_ALERT} INTERNAL ONLY — DO NOT SEND TO BUYERS</span>
+              <p class="quarantine-text"><strong>${escHtml(NOTICE_3_INTERNAL_ONLY.slice(0, 76))}</strong>${escHtml(NOTICE_3_INTERNAL_ONLY.slice(76))}</p>
             </div>
-            <p style="margin:0;font-size:12px;color:#524B44;">Generated strictly from buyer-facing fields via <code>toBuyerSafeCatalog()</code>. Always review your file before sending.</p>
-            <div class="row-wrap">
-              <button type="button" class="btn btn-primary" ${isExportingPdf ? 'disabled aria-busy="true"' : ''} data-action="export-buyer-pdf">${isExportingPdf ? 'Generating Buyer PDF…' : '⬇ Download Buyer PDF'}</button>
-              <button type="button" class="btn btn-outline" data-action="print-pdf">🖨 Print / Save PDF</button>
-              <button type="button" class="btn ${isPro() ? 'btn-outline' : 'btn-brass'}" data-action="export-buyer-csv">Buyer Order Form CSV ${!isPro() ? '<strong>PRO</strong>' : ''}</button>
-            </div>
-          </section>
-
-          <section class="quarantine-card stack" aria-label="Private Internal Margin Audit Export">
-            <div><span class="pill pill-crimson-solid">⚠ INTERNAL ONLY — DO NOT SEND TO BUYERS</span></div>
-            <p style="margin:0;font-size:12.5px;line-height:1.5;color:#8A1F21;"><strong>${escHtml(NOTICE_3_INTERNAL_ONLY.slice(0, 76))}</strong>${escHtml(NOTICE_3_INTERNAL_ONLY.slice(76))}</p>
-            <div>
-              <button type="button" class="btn btn-danger-outline" data-action="export-internal-csv">🔒 Download Internal Margin Audit CSV</button>
-            </div>
-          </section>
-        </div>
+            <button type="button" class="btn btn-danger-outline btn-sm quarantine-btn" data-action="export-internal-csv">${ICON_LOCK} Internal Margin CSV</button>
+          </div>
+        </section>
       </section>
     </div>
 
-    <section class="pricing-compare-section card" style="margin-top:42px;padding:24px;">
-      <div class="row-between" style="margin-bottom:16px;">
+    <section id="pricing" class="pricing-compare-section card" style="margin-top:42px;padding:24px;">
+      <div class="row-between" style="margin-bottom:16px;align-items:flex-start;">
         <div>
           <h2 class="font-serif" style="margin:0;font-size:22px;">Simple, Honest Pricing — Free Core Studio, $29 One-Time Pro</h2>
-          <p style="margin:4px 0 0;font-size:13.5px;color:#524B44;">Know exactly what is included before you build your catalog. No subscriptions, no account lock-in.</p>
+          <p style="margin:4px 0 0;font-size:14px;color:#524B44;">Know exactly what is included before you build your catalog. No subscriptions, no account lock-in.</p>
         </div>
-        <button type="button" class="btn btn-primary" data-action="open-pro-modal">${isPro() ? 'View Pro License Details' : 'Unlock Pro Studio — $29 One-Time'}</button>
+        <div class="pricing-cta-wrap">
+          <button type="button" class="btn btn-primary" data-action="open-pro-modal">${isPro() ? 'View Pro License Details' : 'Unlock Pro Studio — $29 One-Time'}</button>
+          <p class="pricing-micro-reassurance">One-time payment · 14-day refund policy · Checkout &amp; tax handled by Polar (Merchant of Record).</p>
+        </div>
       </div>
       <div class="data-table-wrap">
         <table class="data-table">
@@ -981,7 +1136,7 @@ function renderStudioMainHtml(): string {
       </div>
     </section>
 
-    <section class="seo-faq-section card" style="margin-top:28px;padding:24px;">
+    <section id="faq" class="seo-faq-section card" style="margin-top:28px;padding:24px;">
       <h2 class="font-serif" style="margin:0 0 12px;font-size:22px;">Wholesale Pricing, Marketplace Fees &amp; Line Sheet FAQ</h2>
       <div>
         ${SEO_FAQS.map(
@@ -993,6 +1148,30 @@ function renderStudioMainHtml(): string {
       </div>
     </section>
   </main>`;
+}
+
+function renderDataMenuPopoverHtml(): string {
+  if (!dataMenuOpen) return '';
+  return `<div id="data-menu-popover" class="data-menu-popover" role="menu" aria-label="Local catalog data actions">
+    <button type="button" class="data-menu-item" role="menuitem" data-action="backup-json">
+      <span class="data-menu-item-title">Backup JSON</span>
+      <span class="data-menu-item-note">Exports catalog &amp; settings; local photos stay in browser IndexedDB.</span>
+    </button>
+    <button type="button" class="data-menu-item" role="menuitem" data-action="restore-json">
+      <span class="data-menu-item-title">Restore Backup</span>
+    </button>
+    <button type="button" class="data-menu-item" role="menuitem" data-action="start-blank-catalog">
+      <span class="data-menu-item-title">Start Blank Catalog</span>
+      <span class="data-menu-item-note">Clears SKUs only; keeps Brand &amp; Ordering, Channel Fees, and Pro license.</span>
+    </button>
+    <button type="button" class="data-menu-item" role="menuitem" data-action="load-sample">
+      <span class="data-menu-item-title">Load Sample Catalog</span>
+    </button>
+    <div class="data-menu-divider" role="separator"></div>
+    <button type="button" class="data-menu-item data-menu-item-danger" role="menuitem" data-action="open-clear-modal">
+      <span class="data-menu-item-title">Clear Local Data</span>
+    </button>
+  </div>`;
 }
 
 function renderAll() {
@@ -1017,13 +1196,22 @@ function renderAll() {
             ${BRAND_MARK_SVG}
             <span class="brand-wordmark"><strong>Stockist</strong><em>Sheet</em></span>
           </a>
-          <button type="button" class="pill pill-healthy" data-nav="/privacy" title="100% browser-local IndexedDB & localStorage — click for Privacy Policy" style="cursor:pointer;">🔒 Local-Only · Zero Uploads</button>
+          <a href="/privacy" class="header-local-link" data-nav="/privacy" title="100% browser-local IndexedDB & localStorage — read Privacy Policy">
+            ${ICON_LOCK}
+            <span>Local-Only</span>
+          </a>
         </div>
         <div class="header-right">
-          <button type="button" class="btn btn-outline btn-sm" data-action="backup-json" title="Export local JSON catalog backup">Backup JSON</button>
-          <button type="button" class="btn btn-outline btn-sm" data-action="restore-json" title="Restore local JSON catalog backup">Restore</button>
-          <button type="button" class="btn btn-ghost-danger btn-sm" data-action="open-clear-modal">Clear Local Data</button>
-          <button type="button" class="pill ${isPro() ? 'pill-healthy' : 'pill-brass'}" data-action="open-pro-modal" style="cursor:pointer;padding:6px 12px;">${isPro() ? '✓ Pro Studio Active' : '★ Pro Studio · $29'}</button>
+          <div class="data-menu-wrap">
+            <button type="button" id="data-menu-trigger" class="btn btn-outline btn-sm data-menu-btn" data-action="toggle-data-menu" aria-haspopup="menu" aria-expanded="${dataMenuOpen ? 'true' : 'false'}" aria-controls="data-menu-popover">
+              <span>Data</span>
+              ${ICON_CHEVRON_DOWN}
+            </button>
+            ${renderDataMenuPopoverHtml()}
+          </div>
+          <button type="button" class="pill ${isPro() ? 'pill-healthy' : 'pill-brass'} header-pro-pill" data-action="open-pro-modal">
+            ${isPro() ? `${ICON_CHECK} <span>Pro Active</span>` : `${ICON_STAR} <span>Pro Studio · $29</span>`}
+          </button>
         </div>
       </div>
     </header>
@@ -1032,8 +1220,8 @@ function renderAll() {
     ${renderCsvModalHtml()}
     ${renderClearModalHtml()}
     <div id="toast-slot"></div>
-    <input id="hidden-sku-photo-input" type="file" accept="image/png,image/jpeg,image/webp" style="display:none;" />
-    <input id="hidden-logo-input" type="file" accept="image/png,image/jpeg,image/webp" style="display:none;" />
+    <input id="hidden-sku-photo-input" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" style="display:none;" />
+    <input id="hidden-logo-input" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" style="display:none;" />
     <input id="hidden-csv-input" type="file" accept=".csv,text/csv" style="display:none;" />
     <input id="hidden-json-input" type="file" accept=".json,application/json" style="display:none;" />
   `;
@@ -1046,14 +1234,22 @@ function setupEventDelegation() {
   const root = document.getElementById('root');
   if (!root) return;
 
+  // Close Data menu on outside click
+  document.addEventListener('click', (e) => {
+    if (!dataMenuOpen) return;
+    const target = e.target as HTMLElement;
+    if (!target.closest('.data-menu-wrap')) {
+      dataMenuOpen = false;
+      renderAll();
+    }
+  });
+
   root.addEventListener('click', (e) => {
     const target = e.target as HTMLElement;
 
     // Backdrop click closes modals
     if (target.dataset.modalBackdrop) {
-      csvModalOpen = false;
-      clearModalOpen = false;
-      renderAll();
+      closeModals(true);
       return;
     }
 
@@ -1061,8 +1257,8 @@ function setupEventDelegation() {
     if (navEl) {
       e.preventDefault();
       checkout?.close();
-      csvModalOpen = false;
-      clearModalOpen = false;
+      dataMenuOpen = false;
+      closeModals(false);
       navigate(normalizeRoute(navEl.dataset.nav || '/'));
       return;
     }
@@ -1071,15 +1267,30 @@ function setupEventDelegation() {
     if (!actEl) return;
     const action = actEl.dataset.action;
 
-    if (action === 'close-modals') {
-      csvModalOpen = false;
-      clearModalOpen = false;
+    if (action === 'toggle-data-menu') {
+      dataMenuOpen = !dataMenuOpen;
       renderAll();
+      if (dataMenuOpen) {
+        const firstItem = document.querySelector<HTMLElement>('#data-menu-popover [role="menuitem"]');
+        firstItem?.focus();
+      }
+      return;
+    }
+
+    // Any menu item selection closes Data popover
+    if (dataMenuOpen && actEl.closest('#data-menu-popover')) {
+      dataMenuOpen = false;
+    }
+
+    if (action === 'close-modals') {
+      closeModals(true);
     } else if (action === 'open-pro-modal') {
       checkout?.open();
     } else if (action === 'open-clear-modal') {
+      lastModalTriggerEl = actEl;
       clearModalOpen = true;
       renderAll();
+      focusActiveModal();
     } else if (action === 'studio-tab') {
       activeTab = (actEl.dataset.tab as StudioTab) || 'catalog';
       renderAll();
@@ -1087,6 +1298,42 @@ function setupEventDelegation() {
       activeTab = 'fees';
       mobilePane = 'studio';
       renderAll();
+    } else if (action === 'filter-below-target') {
+      activeTab = 'catalog';
+      mobilePane = 'studio';
+      skuFilter = 'below-target';
+      renderAll();
+      document.getElementById('sku-ledger-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else if (action === 'set-sku-filter') {
+      skuFilter = (actEl.dataset.filter as SkuFilter) || 'all';
+      renderAll();
+    } else if (action === 'toggle-sku-expand') {
+      const skuId = actEl.dataset.skuId;
+      if (skuId) {
+        if (expandedSkuIds.has(skuId)) expandedSkuIds.delete(skuId);
+        else expandedSkuIds.add(skuId);
+        renderAll();
+      }
+    } else if (action === 'toggle-expand-all') {
+      const preset = state.channelPresets[state.activeChannelId];
+      const visible =
+        skuFilter === 'below-target'
+          ? state.skus.filter((s) => isSkuBelowTarget(s, preset))
+          : state.skus;
+      const allExpanded = visible.length > 0 && visible.every((s) => expandedSkuIds.has(s.id));
+      if (allExpanded) {
+        visible.forEach((s) => expandedSkuIds.delete(s.id));
+      } else {
+        visible.forEach((s) => expandedSkuIds.add(s.id));
+      }
+      renderAll();
+    } else if (action === 'toggle-cogs-panel') {
+      const skuId = actEl.dataset.skuId;
+      if (skuId) {
+        if (expandedCogsSkuIds.has(skuId)) expandedCogsSkuIds.delete(skuId);
+        else expandedCogsSkuIds.add(skuId);
+        renderAll();
+      }
     } else if (action === 'mobile-pane') {
       mobilePane = (actEl.dataset.pane as MobilePane) || 'studio';
       renderAll();
@@ -1109,7 +1356,7 @@ function setupEventDelegation() {
       showToast('Channel fee presets reset to illustrative defaults.');
     } else if (action === 'add-sku') {
       const nextNum = state.skus.length + 1;
-      state.skus.push({
+      const newSku: InternalSku = {
         id: `sku-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         sku: `SKU-${String(nextNum).padStart(3, '0')}`,
         name: '',
@@ -1124,14 +1371,36 @@ function setupEventDelegation() {
         moq: 6,
         active: true,
         internalNotes: '',
-      });
+      };
+      state.skus.unshift(newSku);
+      skuFilter = 'all';
+      expandedSkuIds.add(newSku.id);
       saveWorkspaceState(state);
       renderAll();
+      const nameInput = document.querySelector<HTMLInputElement>(`[data-sku-name-input="${newSku.id}"]`);
+      nameInput?.focus();
+      showToast(`Added ${newSku.sku} at the top of your catalog.`);
+    } else if (action === 'start-blank-catalog') {
+      const prevSkus = state.skus.map((s) => ({ ...s, cogsBreakdown: { ...s.cogsBreakdown } }));
+      state.skus = [];
+      expandedSkuIds.clear();
+      expandedCogsSkuIds.clear();
+      skuFilter = 'all';
+      saveWorkspaceState(state);
+      renderAll();
+      showToast(
+        'Started blank catalog (Brand & Ordering, Channel Fees, and Pro license preserved).',
+        'ok',
+        prevSkus.length > 0 ? { kind: 'blank', skus: prevSkus } : undefined
+      );
     } else if (action === 'load-sample') {
       state.brand = cloneSampleBrand();
       state.skus = cloneSampleSkus();
       state.channelPresets = createDefaultChannelPresets();
       state.activeChannelId = 'marketplace_first';
+      skuFilter = 'all';
+      expandedSkuIds = new Set(state.skus[0] ? [state.skus[0].id] : []);
+      expandedCogsSkuIds.clear();
       saveWorkspaceState(state);
       renderAll();
       showToast('Loaded Artisan Candle & Apothecary Co. 8-SKU sample catalog.');
@@ -1149,12 +1418,14 @@ function setupEventDelegation() {
       const idx = Number(actEl.dataset.idx);
       const src = state.skus[idx];
       if (src) {
-        state.skus.splice(idx + 1, 0, {
+        const dup: InternalSku = {
           ...src,
           id: `sku-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           sku: `${src.sku}-COPY`.slice(0, 40),
           cogsBreakdown: { ...src.cogsBreakdown },
-        });
+        };
+        state.skus.splice(idx + 1, 0, dup);
+        expandedSkuIds.add(dup.id);
         saveWorkspaceState(state);
         renderAll();
       }
@@ -1163,13 +1434,25 @@ function setupEventDelegation() {
       const removed = state.skus[idx];
       if (removed) {
         state.skus.splice(idx, 1);
+        expandedSkuIds.delete(removed.id);
+        expandedCogsSkuIds.delete(removed.id);
         saveWorkspaceState(state);
         renderAll();
-        showToast(`Removed "${removed.name || removed.sku}"`, 'ok', { sku: removed, index: idx });
+        showToast(`Removed "${removed.name || removed.sku}"`, 'ok', {
+          kind: 'sku',
+          sku: removed,
+          index: idx,
+        });
       }
     } else if (action === 'undo-delete') {
       if (toast?.undo) {
-        state.skus.splice(Math.min(toast.undo.index, state.skus.length), 0, toast.undo.sku);
+        if (toast.undo.kind === 'sku') {
+          state.skus.splice(Math.min(toast.undo.index, state.skus.length), 0, toast.undo.sku);
+          expandedSkuIds.add(toast.undo.sku.id);
+        } else if (toast.undo.kind === 'blank') {
+          state.skus = toast.undo.skus;
+          expandedSkuIds = new Set(state.skus[0] ? [state.skus[0].id] : []);
+        }
         toast = null;
         saveWorkspaceState(state);
         renderAll();
@@ -1187,8 +1470,10 @@ function setupEventDelegation() {
           }
           sku.cogsMode = 'breakdown';
           sku.unitCogs = round2(sku.cogsBreakdown.materials + sku.cogsBreakdown.packaging + sku.cogsBreakdown.labor);
+          expandedCogsSkuIds.add(sku.id);
         } else {
           sku.cogsMode = 'flat';
+          expandedCogsSkuIds.delete(sku.id);
         }
         saveWorkspaceState(state);
         renderAll();
@@ -1249,11 +1534,13 @@ function setupEventDelegation() {
         checkout?.open();
         return;
       } else {
+        lastModalTriggerEl = actEl;
         csvImportMode = 'replace';
         csvError = null;
         csvModalOpen = true;
       }
       renderAll();
+      focusActiveModal();
     } else if (action === 'pick-csv-file') {
       document.getElementById('hidden-csv-input')?.click();
     } else if (action === 'reset-csv-import') {
@@ -1267,11 +1554,11 @@ function setupEventDelegation() {
         const res = mapRowsWithMapping(csvAnalysis.headers, csvAnalysis.rawRows, csvAnalysis.format, csvMapping);
         const imported = res.validRows.map((r) => r.sku);
         state.skus = csvImportMode === 'replace' ? imported : [...state.skus, ...imported];
-        csvModalOpen = false;
+        expandedSkuIds = new Set(state.skus[0] ? [state.skus[0].id] : []);
         csvAnalysis = null;
         csvMapping = null;
         saveWorkspaceState(state);
-        renderAll();
+        closeModals(true);
         showToast(`Imported ${imported.length} SKU${imported.length === 1 ? '' : 's'} locally.`);
       }
     } else if (action === 'export-buyer-pdf') {
@@ -1289,7 +1576,7 @@ function setupEventDelegation() {
         .then((pdf) => {
           const filename = `BUYER-LINE-SHEET-${toBrandSlug(state.brand.brandName)}.pdf`;
           pdf.save(filename);
-          showToast(`Downloaded ${filename} — COGS excluded ✓`);
+          showToast(`Downloaded ${filename} — COGS excluded.`);
         })
         .catch(() => {
           showToast('Could not generate Buyer PDF. Please try Print / Save PDF.', 'error');
@@ -1312,7 +1599,7 @@ function setupEventDelegation() {
       const csv = exportBuyerOrderFormCsv(getBuyerCatalog());
       const filename = `BUYER-ORDER-FORM-${toBrandSlug(state.brand.brandName)}.csv`;
       triggerDownload(new Blob([csv], { type: 'text/csv;charset=utf-8' }), filename);
-      showToast(`Downloaded ${filename} — COGS excluded ✓`);
+      showToast(`Downloaded ${filename} — COGS excluded.`);
     } else if (action === 'export-internal-csv') {
       const csv = exportInternalMarginAuditCsv(
         state.brand,
@@ -1330,14 +1617,18 @@ function setupEventDelegation() {
         new Blob([JSON.stringify(state, null, 2)], { type: 'application/json;charset=utf-8' }),
         `stockistsheet-backup-${slug}.json`
       );
-      showToast('Downloaded local JSON workspace backup.');
+      renderAll();
+      showToast('Downloaded JSON backup (catalog & settings; local photos stay in browser IndexedDB).');
     } else if (action === 'restore-json') {
+      renderAll();
       document.getElementById('hidden-json-input')?.click();
     } else if (action === 'confirm-clear-data' || action === 'privacy-clear-now') {
       checkout?.clearLicense();
       void clearAllLocalData().then(() => {
         userMediaMap = new Map();
         state = { ...createInitialWorkspaceState(), skus: [] };
+        expandedSkuIds.clear();
+        expandedCogsSkuIds.clear();
         clearModalOpen = false;
         if (action === 'privacy-clear-now') privacyJustCleared = true;
         renderAll();
@@ -1358,49 +1649,15 @@ function setupEventDelegation() {
       if (field === 'sku') sku.sku = el.value.slice(0, 40);
       else if (field === 'name') sku.name = el.value.slice(0, 120);
       else if (field === 'variant') sku.variant = el.value.slice(0, 80);
-      else if (field === 'unitCogs') sku.unitCogs = Math.max(0, parseFloat(el.value) || 0);
-      else if (field === 'wholesalePrice') sku.wholesalePrice = Math.max(0, parseFloat(el.value) || 0);
-      else if (field === 'msrp') sku.msrp = Math.max(0, parseFloat(el.value) || 0);
-      else if (field === 'casePackQty') sku.casePackQty = Math.max(1, parseInt(el.value, 10) || 1);
-      else if (field === 'moq') sku.moq = Math.max(1, parseInt(el.value, 10) || 1);
+      else applyClampedNumericInput(el, state, false);
       persistAndRefreshDynamic();
       return;
     }
 
-    if (el.dataset.skuBreakdown) {
-      const idx = Number(el.dataset.idx);
-      const part = el.dataset.skuBreakdown as 'materials' | 'packaging' | 'labor';
-      const sku = state.skus[idx];
-      if (!sku) return;
-      sku.cogsBreakdown[part] = Math.max(0, parseFloat(el.value) || 0);
-      sku.unitCogs = round2(
-        sku.cogsBreakdown.materials + sku.cogsBreakdown.packaging + sku.cogsBreakdown.labor
-      );
-      persistAndRefreshDynamic();
-      return;
-    }
-
-    if (el.dataset.feeField) {
-      const field = el.dataset.feeField as 'commissionPct' | 'orderFlatFee' | 'payoutPct' | 'payoutFlatFee';
-      const max = field === 'commissionPct' ? 80 : field === 'payoutPct' ? 30 : 1000;
-      state.channelPresets[state.activeChannelId][field] = Math.min(max, Math.max(0, parseFloat(el.value) || 0));
-      persistAndRefreshDynamic();
-      return;
-    }
-
-    if (el.dataset.guardrail) {
-      const field = el.dataset.guardrail;
-      if (field === 'targetNetMarginPct') {
-        const val = Math.min(85, Math.max(5, parseFloat(el.value) || 40));
-        state.guardrails.targetNetMarginPct = val;
-        state.guardrails.cautionFloorMarginPct = Math.min(state.guardrails.cautionFloorMarginPct, val - 1);
-      } else if (field === 'cautionFloorMarginPct') {
-        const max = Math.max(0, state.guardrails.targetNetMarginPct - 1);
-        state.guardrails.cautionFloorMarginPct = Math.min(max, Math.max(0, parseFloat(el.value) || 0));
-      } else if (field === 'assumedOpeningOrderUnits') {
-        state.guardrails.assumedOpeningOrderUnits = Math.max(1, parseInt(el.value, 10) || 1);
+    if (el.dataset.skuBreakdown || el.dataset.feeField || el.dataset.guardrail) {
+      if (applyClampedNumericInput(el, state, false)) {
+        persistAndRefreshDynamic();
       }
-      persistAndRefreshDynamic();
       return;
     }
 
@@ -1417,7 +1674,22 @@ function setupEventDelegation() {
     }
   });
 
-  // Change events (checkboxes, radios, selects, file inputs)
+  // Blur capture handler syncs clamped numeric state back to <input> DOM values (Bug #3)
+  root.addEventListener(
+    'blur',
+    (e) => {
+      const el = e.target as HTMLInputElement;
+      if (!el || el.tagName !== 'INPUT') return;
+      if (el.dataset.skuField || el.dataset.skuBreakdown || el.dataset.feeField || el.dataset.guardrail) {
+        if (applyClampedNumericInput(el, state, true)) {
+          persistAndRefreshDynamic();
+        }
+      }
+    },
+    true
+  );
+
+  // Change events (checkboxes, radios, selects, file inputs, numeric clamp sync)
   root.addEventListener('change', (e) => {
     const el = e.target as HTMLInputElement | HTMLSelectElement;
 
@@ -1435,6 +1707,16 @@ function setupEventDelegation() {
       state.guardrails.flatFeeAmortizationMode = el.value as 'sku_moq' | 'assumed_order_units';
       saveWorkspaceState(state);
       renderAll();
+      return;
+    }
+
+    if (
+      el.tagName === 'INPUT' &&
+      (el.dataset.skuField || el.dataset.skuBreakdown || el.dataset.feeField || el.dataset.guardrail)
+    ) {
+      if (applyClampedNumericInput(el as HTMLInputElement, state, true)) {
+        persistAndRefreshDynamic();
+      }
       return;
     }
 
@@ -1463,7 +1745,7 @@ function setupEventDelegation() {
             if (sku) sku.photoId = key;
             saveWorkspaceState(state);
             renderAll();
-            showToast('Photo compressed & saved locally in IndexedDB.');
+            showToast('Photo saved locally in IndexedDB.');
           })
           .catch((err) => showToast(err instanceof Error ? err.message : 'Could not load image.', 'error'));
       }
@@ -1471,7 +1753,7 @@ function setupEventDelegation() {
       const file = (el as HTMLInputElement).files?.[0];
       (el as HTMLInputElement).value = '';
       if (file) {
-        void compressLocalImageFile(file, 480, 160)
+        void compressLocalImageFile(file, 480, 160, { preserveTransparency: true })
           .then(async (compressed) => {
             const key = 'user:brand:logo';
             await putLocalMedia(key, compressed);
@@ -1512,19 +1794,15 @@ function setupEventDelegation() {
         void file
           .text()
           .then((txt) => {
-            const parsed = JSON.parse(txt) as Partial<WorkspaceState>;
-            if (!Array.isArray(parsed.skus) || !parsed.brand) throw new Error('Invalid backup');
-            const def = createInitialWorkspaceState();
-            state = {
-              version: 1,
-              brand: { ...def.brand, ...parsed.brand },
-              skus: parsed.skus,
-              channelPresets: { ...createDefaultChannelPresets(), ...(parsed.channelPresets ?? {}) },
-              activeChannelId: parsed.activeChannelId ?? 'marketplace_first',
-              guardrails: { ...def.guardrails, ...(parsed.guardrails ?? {}) },
-              selectedTheme: parsed.selectedTheme ?? 'minimal-editorial',
-              paperSize: parsed.paperSize ?? 'letter',
-            };
+            const result = parseAndNormalizeWorkspaceBackup(txt);
+            if (!result.ok) {
+              showToast(result.error, 'error');
+              return;
+            }
+            state = result.state;
+            expandedSkuIds = new Set(state.skus[0] ? [state.skus[0].id] : []);
+            expandedCogsSkuIds.clear();
+            skuFilter = 'all';
             saveWorkspaceState(state);
             renderAll();
             showToast('Restored workspace from local JSON backup.');
@@ -1554,17 +1832,56 @@ function setupEventDelegation() {
           if (sku) sku.photoId = key;
           saveWorkspaceState(state);
           renderAll();
-          showToast('Photo compressed & saved locally in IndexedDB.');
+          showToast('Photo saved locally in IndexedDB.');
         })
         .catch((err) => showToast(err instanceof Error ? err.message : 'Could not load image.', 'error'));
     }
   });
 
+  // Keyboard handling: Escape for Data menu & modals + Tab/Shift+Tab focus trap for Clear/CSV modals
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && (csvModalOpen || clearModalOpen)) {
-      csvModalOpen = false;
-      clearModalOpen = false;
-      renderAll();
+    if (e.key === 'Escape') {
+      if (dataMenuOpen) {
+        dataMenuOpen = false;
+        renderAll();
+        document.getElementById('data-menu-trigger')?.focus();
+        return;
+      }
+      if (csvModalOpen || clearModalOpen) {
+        e.preventDefault();
+        closeModals(true);
+        return;
+      }
+    }
+
+    if (e.key === 'Tab' && (csvModalOpen || clearModalOpen)) {
+      const dialog = document.querySelector<HTMLElement>('.modal-backdrop .modal-card');
+      if (!dialog) return;
+      const focusable = Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+      if (focusable.length === 0) return;
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey) {
+        if (
+          document.activeElement === first ||
+          document.activeElement === dialog ||
+          !dialog.contains(document.activeElement)
+        ) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (
+        document.activeElement === last ||
+        !dialog.contains(document.activeElement)
+      ) {
+        e.preventDefault();
+        first.focus();
+      }
     }
   });
 
@@ -1581,7 +1898,7 @@ checkout = initCheckoutKit(
     onEntitlementChange: (unlocked) => {
       renderAll();
       if (unlocked) {
-        showToast('StockistSheet Pro Studio unlocked on this browser ✓');
+        showToast('StockistSheet Pro Studio unlocked on this browser.');
       }
     },
   })

@@ -297,6 +297,9 @@ export function buildCheckoutModalHtml(
     .join("");
 
   const mailtoSubject = encodeURIComponent(`Priority Checkout Access — ${config.productName} Pro`);
+  const mailtoBody = encodeURIComponent(
+    `Hi RigorLabs team, please notify me when self-serve checkout opens for ${config.productName} Pro ($${priceClean} one-time).`
+  );
   const ctaHtml =
     mode === "live" && verifiedLiveUrl
       ? `<a class="rl-ck-btn rl-ck-btn--primary" href="${escapeHtml(verifiedLiveUrl)}" target="_blank" rel="noopener noreferrer">
@@ -306,9 +309,13 @@ export function buildCheckoutModalHtml(
           </svg>
           <span class="rl-ck-sr-only">(opens Polar checkout in a new tab)</span>
         </a>`
-      : `<a class="rl-ck-btn rl-ck-btn--primary" href="mailto:${supportEmail}?subject=${mailtoSubject}">
+      : `<a class="rl-ck-btn rl-ck-btn--primary" href="mailto:${supportEmail}?subject=${mailtoSubject}&amp;body=${mailtoBody}">
           Request Priority Checkout Access
-        </a>`;
+        </a>
+        <div class="rl-ck-webmail-row">
+          <span>Using webmail? Email <strong>${supportEmail}</strong></span>
+          <button type="button" class="rl-ck-copy-btn" data-rl-ck-copy-email="${supportEmail}">Copy email</button>
+        </div>`;
 
   const badgeHtml =
     mode === "live"
@@ -496,6 +503,41 @@ export function initCheckoutKit(
       clearLicense();
       statusMessage = "Pro license removed from this browser.";
       renderDom();
+    });
+
+    const copyEmailBtn = backdropEl.querySelector<HTMLButtonElement>("[data-rl-ck-copy-email]");
+    copyEmailBtn?.addEventListener("click", async () => {
+      const email = copyEmailBtn.dataset.rlCkCopyEmail || DEFAULT_SUPPORT_EMAIL;
+      let copied = false;
+      try {
+        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(email);
+          copied = true;
+        }
+      } catch {
+        copied = false;
+      }
+      if (!copied && typeof document !== "undefined") {
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = email;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          copied = document.execCommand("copy");
+          ta.remove();
+        } catch {
+          copied = false;
+        }
+      }
+      copyEmailBtn.textContent = copied ? "Copied" : email;
+      if (typeof window !== "undefined") {
+        window.setTimeout(() => {
+          copyEmailBtn.textContent = "Copy email";
+        }, 2400);
+      }
     });
 
     if (!backdropEl.hidden && typeof document !== "undefined") {
