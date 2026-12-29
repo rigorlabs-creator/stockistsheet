@@ -1,10 +1,11 @@
+import './checkout/checkout-kit.css';
+import './checkout/theme.css';
 import type {
   ChannelPreset,
   ChannelPresetId,
   InternalSku,
   PaperSize,
   PdfThemeId,
-  ProLicenseRecord,
   WorkspaceState,
 } from './domain/types';
 import {
@@ -33,7 +34,6 @@ import {
   type CsvColumnMapping,
   type CsvImportAnalysis,
 } from './domain/csvImporter';
-import { hasAmbiguousLicenseChars, validateProLicenseKey } from './domain/licenseKey';
 import {
   cloneSampleBrand,
   cloneSampleSkus,
@@ -46,12 +46,7 @@ import {
   NOTICE_2_OPERATIONAL_SUMMARY,
   NOTICE_3_INTERNAL_ONLY,
   NOTICE_4_FREE_FOOTER_DISCLOSURE,
-  NOTICE_5_PRO_MODAL_BODY,
-  NOTICE_5_PRO_MODAL_HEADING,
-  NOTICE_5_PRO_MODAL_SUBNOTE,
-  PRIORITY_ACCESS_MAILTO,
   SEO_FAQS,
-  SUPPORT_EMAIL,
 } from './domain/complianceCopy';
 import {
   compressLocalImageFile,
@@ -61,11 +56,11 @@ import {
 } from './storage/localMediaStore';
 import {
   clearAllLocalData,
-  loadProLicense,
   loadWorkspaceState,
-  saveProLicense,
   saveWorkspaceState,
 } from './storage/workspaceStorage';
+import { initCheckoutKit, type CheckoutKitInstance } from './checkout/checkout-kit';
+import { createStockistSheetCheckoutConfig } from './checkout/config';
 import { escHtml, renderBuyerLineSheetHtml } from './ui/buyerPreview';
 import {
   BRAND_MARK_SVG,
@@ -120,15 +115,10 @@ function triggerDownload(blob: Blob, filename: string) {
 // === App State ===
 let route: AppRoute = normalizeRoute(window.location.pathname);
 let state: WorkspaceState = loadWorkspaceState();
-let proLicense: ProLicenseRecord | null = loadProLicense();
 const samplePhotoMap = buildSamplePhotoMap();
 let userMediaMap = new Map<string, string>();
 let activeTab: StudioTab = 'catalog';
 let mobilePane: MobilePane = 'studio';
-let proModalOpen = false;
-let proTriggerHint: string | null = null;
-let proKeyError: string | null = null;
-let proKeyDraft = '';
 let csvModalOpen = false;
 let csvAnalysis: CsvImportAnalysis | null = null;
 let csvMapping: CsvColumnMapping | null = null;
@@ -145,8 +135,10 @@ let toast: {
 } | null = null;
 let toastTimer: number | null = null;
 
+let checkout: CheckoutKitInstance | null = null;
+
 function isPro(): boolean {
-  return proLicense !== null;
+  return checkout?.isPro() ?? false;
 }
 
 function getCombinedPhotoMap(): Map<string, string> {
@@ -715,71 +707,6 @@ function renderBrandTabHtml(): string {
   </div>`;
 }
 
-function renderProModalHtml(): string {
-  if (!proModalOpen) return '';
-  return `<div class="modal-backdrop" data-modal-backdrop="pro" role="dialog" aria-modal="true" aria-labelledby="pro-modal-title">
-    <div class="modal-card stack">
-      <div class="row-between" style="align-items:flex-start;">
-        <div>
-          <span class="pill pill-brass" style="font-size:10.5px;text-transform:uppercase;">One-Time License · No Subscription</span>
-          <h2 id="pro-modal-title" class="font-serif" style="margin:8px 0 0;font-size:20px;line-height:1.25;">${escHtml(NOTICE_5_PRO_MODAL_HEADING)}</h2>
-        </div>
-        <button type="button" class="btn-icon" data-action="close-modals" aria-label="Close dialog">✕</button>
-      </div>
-      ${proTriggerHint ? `<div class="notice-brass">${escHtml(proTriggerHint)}</div>` : ''}
-      <p style="margin:0;font-size:13.5px;line-height:1.55;">${escHtml(NOTICE_5_PRO_MODAL_BODY)}</p>
-      <p style="margin:0;font-size:13px;font-style:italic;color:#524B44;">${escHtml(NOTICE_5_PRO_MODAL_SUBNOTE)}</p>
-
-      <div class="data-table-wrap">
-        <table class="data-table">
-          <thead><tr><th>Feature</th><th style="text-align:center;">Free ($0)</th><th style="text-align:center;color:#78501A;">Pro ($29 Once)</th></tr></thead>
-          <tbody>
-            <tr><td>Margin &amp; Channel Fee Simulator</td><td style="text-align:center;">Unlimited</td><td style="text-align:center;font-weight:600;color:#1E1B18;">Unlimited</td></tr>
-            <tr><td>Private Internal Margin Audit CSV</td><td style="text-align:center;">Included</td><td style="text-align:center;font-weight:600;color:#1E1B18;">Included</td></tr>
-            <tr><td>Buyer PDF Line Sheet Capacity</td><td style="text-align:center;">Up to 6 SKUs</td><td style="text-align:center;font-weight:700;color:#1F5132;">Unlimited SKUs</td></tr>
-            <tr><td>Editorial PDF Themes (Letter &amp; A4)</td><td style="text-align:center;">Minimal Editorial</td><td style="text-align:center;font-weight:700;color:#1F5132;">All 3 Themes</td></tr>
-            <tr><td>PDF Attribution Footer</td><td style="text-align:center;">Subtle footer</td><td style="text-align:center;font-weight:700;color:#1F5132;">Unbranded</td></tr>
-            <tr><td>Buyer Order Form CSV + Shopify/Etsy Import</td><td style="text-align:center;">Preview</td><td style="text-align:center;font-weight:700;color:#1F5132;">Unlocked</td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="stack" style="gap:6px;">
-        <div class="row-wrap">
-          <a href="${PRIORITY_ACCESS_MAILTO}" class="btn btn-primary" style="flex:1;">Request Priority Checkout Access ($29 One-Time)</a>
-          <button type="button" class="btn btn-outline" data-action="copy-support-email">Copy ${SUPPORT_EMAIL}</button>
-        </div>
-        <p style="margin:0;font-size:11.5px;color:#665E55;">Opens your default email client to email <strong>${SUPPORT_EMAIL}</strong>. Used only for your one-time $29 checkout link or license support—never sold, no newsletters. See our <a href="/privacy" data-nav="/privacy">Privacy Policy</a>.</p>
-      </div>
-
-      <div style="border-top:1px solid #E2DBD0;padding-top:14px;">
-        ${
-          proLicense
-            ? `<div style="border:1px solid #B7D5BF;background:#EAF3EC;border-radius:8px;padding:12px;">
-                <div class="row-between">
-                  <strong style="color:#1F5132;font-size:13px;">✓ Pro Studio unlocked on this browser.</strong>
-                  <button type="button" data-action="deactivate-license" style="border:0;background:transparent;color:#8A1F21;text-decoration:underline;font-size:11.5px;font-weight:600;">Deactivate License</button>
-                </div>
-                <div class="font-mono" style="margin-top:6px;font-size:11px;color:#524B44;">Active Key: ${escHtml(proLicense.key)}</div>
-              </div>`
-            : `<form id="pro-license-form" class="stack" style="gap:8px;">
-                <label class="field-label" for="pro-key-input" style="margin:0;color:#1E1B18;">Already have a Pro License Key?</label>
-                <div class="row-wrap">
-                  <input id="pro-key-input" type="text" class="font-mono" value="${escHtml(proKeyDraft)}" placeholder="STKS-PRO1-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" style="flex:1;text-transform:uppercase;" />
-                  <button type="submit" class="btn btn-editorial">Activate License Key</button>
-                </div>
-                ${proKeyError ? `<div role="alert" style="font-size:12px;color:#8A1F21;font-weight:600;">${escHtml(proKeyError)}</div>` : ''}
-                <div style="font-size:11.5px;color:#665E55;">Validates offline and saves locally in <code>localStorage</code>.</div>
-              </form>`
-        }
-      </div>
-      <div style="display:flex;justify-content:flex-end;">
-        <button type="button" class="btn btn-outline btn-sm" data-action="close-modals">Close</button>
-      </div>
-    </div>
-  </div>`;
-}
-
 function renderCsvModalHtml(): string {
   if (!csvModalOpen) return '';
   const sym = state.brand.currencySymbol || '$';
@@ -1102,7 +1029,6 @@ function renderAll() {
     </header>
     ${mainHtml}
     ${renderGlobalFooterHtml()}
-    ${renderProModalHtml()}
     ${renderCsvModalHtml()}
     ${renderClearModalHtml()}
     <div id="toast-slot"></div>
@@ -1125,7 +1051,6 @@ function setupEventDelegation() {
 
     // Backdrop click closes modals
     if (target.dataset.modalBackdrop) {
-      proModalOpen = false;
       csvModalOpen = false;
       clearModalOpen = false;
       renderAll();
@@ -1135,7 +1060,7 @@ function setupEventDelegation() {
     const navEl = target.closest<HTMLElement>('[data-nav]');
     if (navEl) {
       e.preventDefault();
-      proModalOpen = false;
+      checkout?.close();
       csvModalOpen = false;
       clearModalOpen = false;
       navigate(normalizeRoute(navEl.dataset.nav || '/'));
@@ -1147,16 +1072,11 @@ function setupEventDelegation() {
     const action = actEl.dataset.action;
 
     if (action === 'close-modals') {
-      proModalOpen = false;
       csvModalOpen = false;
       clearModalOpen = false;
       renderAll();
     } else if (action === 'open-pro-modal') {
-      proTriggerHint = null;
-      proKeyError = null;
-      proKeyDraft = '';
-      proModalOpen = true;
-      renderAll();
+      checkout?.open();
     } else if (action === 'open-clear-modal') {
       clearModalOpen = true;
       renderAll();
@@ -1326,11 +1246,8 @@ function setupEventDelegation() {
       renderAll();
     } else if (action === 'open-csv-import') {
       if (!isPro()) {
-        proTriggerHint =
-          'Save hours of manual formatting. StockistSheet Pro Studio ($29 one-time) unlocks local Shopify/Etsy CSV import and matching COGS-free Buyer Order Form CSV exports.';
-        proKeyError = null;
-        proKeyDraft = '';
-        proModalOpen = true;
+        checkout?.open();
+        return;
       } else {
         csvImportMode = 'replace';
         csvError = null;
@@ -1359,10 +1276,7 @@ function setupEventDelegation() {
       }
     } else if (action === 'export-buyer-pdf') {
       if (!isPro() && state.selectedTheme !== 'minimal-editorial') {
-        proTriggerHint =
-          'Previewing a Pro editorial theme. Upgrade once for $29 to export unbranded PDFs across all 3 boutique themes—no monthly subscription.';
-        proModalOpen = true;
-        renderAll();
+        checkout?.open();
         return;
       }
       isExportingPdf = true;
@@ -1386,19 +1300,13 @@ function setupEventDelegation() {
         });
     } else if (action === 'print-pdf') {
       if (!isPro() && state.selectedTheme !== 'minimal-editorial') {
-        proTriggerHint =
-          'Switch to Minimal Editorial for Free print/export, or unlock Pro Studio ($29 one-time) to export all 3 themes.';
-        proModalOpen = true;
-        renderAll();
+        checkout?.open();
         return;
       }
       window.print();
     } else if (action === 'export-buyer-csv') {
       if (!isPro()) {
-        proTriggerHint =
-          'Save hours of manual formatting. StockistSheet Pro Studio ($29 one-time) unlocks local Shopify/Etsy CSV import and matching COGS-free Buyer Order Form CSV exports.';
-        proModalOpen = true;
-        renderAll();
+        checkout?.open();
         return;
       }
       const csv = exportBuyerOrderFormCsv(getBuyerCatalog());
@@ -1426,35 +1334,21 @@ function setupEventDelegation() {
     } else if (action === 'restore-json') {
       document.getElementById('hidden-json-input')?.click();
     } else if (action === 'confirm-clear-data' || action === 'privacy-clear-now') {
+      checkout?.clearLicense();
       void clearAllLocalData().then(() => {
         userMediaMap = new Map();
-        proLicense = null;
         state = { ...createInitialWorkspaceState(), skus: [] };
         clearModalOpen = false;
         if (action === 'privacy-clear-now') privacyJustCleared = true;
         renderAll();
         showToast('All local StockistSheet data and images have been removed from this browser.');
       });
-    } else if (action === 'copy-support-email') {
-      void navigator.clipboard?.writeText(SUPPORT_EMAIL).then(() => {
-        showToast(`Copied ${SUPPORT_EMAIL}`);
-      });
-    } else if (action === 'deactivate-license') {
-      saveProLicense(null);
-      proLicense = null;
-      renderAll();
-      showToast('Pro license removed from this browser.');
     }
   });
 
   // Live Input Delegation (updates state + live KPIs/preview without losing focus)
   root.addEventListener('input', (e) => {
     const el = e.target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
-
-    if (el.id === 'pro-key-input') {
-      proKeyDraft = el.value;
-      return;
-    }
 
     if (el.dataset.skuField) {
       const idx = Number(el.dataset.idx);
@@ -1640,37 +1534,6 @@ function setupEventDelegation() {
     }
   });
 
-  // License key form submit
-  root.addEventListener('submit', (e) => {
-    const form = e.target as HTMLFormElement;
-    if (form.id === 'pro-license-form') {
-      e.preventDefault();
-      const inp = document.getElementById('pro-key-input') as HTMLInputElement | null;
-      const rawInput = inp?.value ?? proKeyDraft;
-      proKeyDraft = rawInput;
-      const res = validateProLicenseKey(rawInput);
-      if (!res.valid) {
-        proKeyError = hasAmbiguousLicenseChars(rawInput)
-          ? 'Invalid license key: Pro keys never use ambiguous 0/O or 1/I characters in key groups (and start with STKS-PRO1- using letter O and digit 1). Check for 0/O or 1/I typos or contact support@rigorlabs.dev.'
-          : 'Invalid license key format or checksum. Check for typos or contact support@rigorlabs.dev for assistance.';
-        renderAll();
-        const nextInp = document.getElementById('pro-key-input') as HTMLInputElement | null;
-        if (nextInp) {
-          nextInp.focus();
-          nextInp.setSelectionRange(nextInp.value.length, nextInp.value.length);
-        }
-        return;
-      }
-      proKeyError = null;
-      proKeyDraft = '';
-      const rec: ProLicenseRecord = { key: res.normalized, activatedAtIso: new Date().toISOString() };
-      saveProLicense(rec);
-      proLicense = rec;
-      renderAll();
-      showToast('StockistSheet Pro Studio unlocked on this browser ✓');
-    }
-  });
-
   // Drag-and-drop local photo directly onto SKU photo slots
   root.addEventListener('dragover', (e) => {
     if ((e.target as HTMLElement).closest('[data-drop-sku]')) e.preventDefault();
@@ -1698,8 +1561,7 @@ function setupEventDelegation() {
   });
 
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && (proModalOpen || csvModalOpen || clearModalOpen)) {
-      proModalOpen = false;
+    if (e.key === 'Escape' && (csvModalOpen || clearModalOpen)) {
       csvModalOpen = false;
       clearModalOpen = false;
       renderAll();
@@ -1714,9 +1576,24 @@ function setupEventDelegation() {
 }
 
 // Boot
+checkout = initCheckoutKit(
+  createStockistSheetCheckoutConfig({
+    onEntitlementChange: (unlocked) => {
+      renderAll();
+      if (unlocked) {
+        showToast('StockistSheet Pro Studio unlocked on this browser ✓');
+      }
+    },
+  })
+);
+void checkout.revalidateIfStale();
 syncHeadMeta();
 setupEventDelegation();
 renderAll();
+if (window.location.hash) {
+  const hashTarget = document.getElementById(window.location.hash.slice(1));
+  hashTarget?.scrollIntoView();
+}
 void loadAllLocalMedia().then((loaded) => {
   if (loaded.size > 0) {
     userMediaMap = loaded;

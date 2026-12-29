@@ -1,0 +1,14 @@
+/* StockistSheet warm editorial cream/terracotta theme preset for checkout-kit.css */
+:root {
+  --rl-ck-bg: #faf8f4;
+  --rl-ck-surface: #f6f3ee;
+  --rl-ck-text: #1e1b18;
+  --rl-ck-muted: #524b44;
+  --rl-ck-border: #e2dbd0;
+  --rl-ck-radius: 10px;
+  --rl-ck-accent: #9e3f24;
+  --rl-ck-accent-text: #faf8f4;
+  --rl-ck-danger: #9e2a2b;
+  --rl-ck-success: #1f5132;
+  --rl-ck-font: "Plus Jakarta Sans", system-ui, sans-serif;
+}

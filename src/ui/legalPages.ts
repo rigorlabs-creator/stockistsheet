@@ -3,7 +3,78 @@ import {
   NOTICE_1_INDEPENDENT_TOOL,
   SUPPORT_EMAIL,
 } from '../domain/complianceCopy';
+import {
+  DEFAULT_LEGAL_OPERATOR_NAME,
+  renderPolarPrivacySection,
+  renderPolarTermsSection,
+} from '../checkout/legal-templates';
+import {
+  STOCKISTSHEET_PRICE_USD,
+  STOCKISTSHEET_PRODUCT_NAME,
+  STOCKISTSHEET_SUBDOMAIN,
+} from '../checkout/config';
 import { escHtml } from './buyerPreview';
+
+function formatLegalInlineMarkdown(raw: string): string {
+  let html = escHtml(raw);
+  // Inline code
+  html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
+  // Bold
+  html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  // Autolink https URLs (avoiding trailing punctuation like ')' or '.')
+  html = html.replace(/(https:\/\/[^\s)<]+)/g, (match) => {
+    const clean = match.replace(/[.,;:]+$/, '');
+    const suffix = match.slice(clean.length);
+    return `<a href="${clean}" target="_blank" rel="noreferrer">${clean}</a>${suffix}`;
+  });
+  // Autolink support email
+  html = html.replace(
+    /\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/g,
+    '<a href="mailto:$1">$1</a>'
+  );
+  return html;
+}
+
+function renderLegalMarkdownToHtml(markdown: string): string {
+  const lines = markdown.split(/\r?\n/);
+  const blocks: string[] = [];
+  let inList = false;
+
+  const closeList = () => {
+    if (inList) {
+      blocks.push('</ul>');
+      inList = false;
+    }
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      closeList();
+      continue;
+    }
+    if (line.startsWith('## ')) {
+      closeList();
+      blocks.push(`<h2>${formatLegalInlineMarkdown(line.slice(3))}</h2>`);
+    } else if (line.startsWith('### ')) {
+      closeList();
+      const headingText = line.slice(4);
+      const idAttr = /refund/i.test(headingText) ? ' id="refunds"' : '';
+      blocks.push(`<h3${idAttr}>${formatLegalInlineMarkdown(headingText)}</h3>`);
+    } else if (line.startsWith('- ')) {
+      if (!inList) {
+        blocks.push('<ul>');
+        inList = true;
+      }
+      blocks.push(`<li>${formatLegalInlineMarkdown(line.slice(2))}</li>`);
+    } else {
+      closeList();
+      blocks.push(`<p>${formatLegalInlineMarkdown(line)}</p>`);
+    }
+  }
+  closeList();
+  return blocks.join('\n    ');
+}
 
 export const BRAND_MARK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="30" height="30" fill="none" role="img" aria-label="StockistSheet Logo Mark" style="flex-shrink:0;">
   <path d="M5 3.5C5 2.67157 5.67157 2 6.5 2H20.5L27 8.5V28.5C27 29.3284 26.3284 30 25.5 30H6.5C5.67157 30 5 29.3284 5 28.5V3.5Z" fill="#2B2520"/>
@@ -49,8 +120,8 @@ function wrapLegalShell(title: string, bodyHtml: string): string {
       <h1>${escHtml(title)}</h1>
       <div class="row-wrap" style="font-size:12.5px;color:#665E55;border-bottom:1px solid #E2DBD0;padding-bottom:14px;margin-bottom:18px;gap:14px;">
         <span><strong style="color:#524B44;">Effective Date:</strong> December 28, 2026</span>
-        <span><strong style="color:#524B44;">Operator:</strong> RigorLabs</span>
-        <span><strong style="color:#524B44;">URL:</strong> https://stockistsheet.rigorlabs.dev</span>
+        <span><strong style="color:#524B44;">Operator:</strong> ${escHtml(DEFAULT_LEGAL_OPERATOR_NAME)}</span>
+        <span><strong style="color:#524B44;">URL:</strong> https://${STOCKISTSHEET_SUBDOMAIN}</span>
         <span><strong style="color:#524B44;">Contact:</strong> ${SUPPORT_EMAIL}</span>
       </div>
       ${bodyHtml}
@@ -59,15 +130,30 @@ function wrapLegalShell(title: string, bodyHtml: string): string {
 }
 
 export function renderTermsPageHtml(): string {
+  const polarTermsHtml = renderLegalMarkdownToHtml(
+    renderPolarTermsSection({
+      productName: STOCKISTSHEET_PRODUCT_NAME,
+      priceUsd: STOCKISTSHEET_PRICE_USD,
+      billingType: 'one_time',
+      activationLimit: '3 active browsers/devices',
+      supportEmail: SUPPORT_EMAIL,
+      operatorName: DEFAULT_LEGAL_OPERATOR_NAME,
+    })
+  );
+
   return wrapLegalShell(
     'Terms of Service — StockistSheet',
     `<p>Please read these Terms of Service (&ldquo;Terms&rdquo;) carefully before using StockistSheet (the &ldquo;Service&rdquo;). By accessing or using StockistSheet, you agree to be bound by these Terms.</p>
 
     <h2>1. Scope of Service (Browser-Local Planning &amp; Formatting Utility)</h2>
-    <p>StockistSheet is a client-side web utility operated by RigorLabs that helps independent product brands and makers simulate wholesale pricing margins and format product catalogs into printable PDF line sheets and CSV spreadsheets directly inside their web browser. All catalog processing occurs locally on your device.</p>
+    <p>StockistSheet is a client-side web utility operated by ${escHtml(DEFAULT_LEGAL_OPERATOR_NAME)} that helps independent product brands and makers simulate wholesale pricing margins and format product catalogs into printable PDF line sheets and CSV spreadsheets directly inside their web browser. All catalog processing occurs locally on your device.</p>
+    <ul>
+      <li><strong>Free Tier ($0):</strong> Includes unlimited wholesale margin simulations and buyer-safe PDF line sheet exports for up to 6 SKUs on the Minimal Editorial theme, with a neutral attribution footer (<code>Formatted with StockistSheet — stockistsheet.rigorlabs.dev</code>), plus Private Internal Margin Audit CSV and local JSON backup.</li>
+      <li><strong>Pro Studio ($${STOCKISTSHEET_PRICE_USD} USD One-Time):</strong> Unlocks unlimited SKUs in buyer-safe PDF exports, unbranded PDFs (attribution footer removed), all 3 editorial PDF themes (Minimal Editorial, Boutique Grid, Compact Table), local Shopify/Etsy/Generic CSV import, and matching Buyer Order Form CSV export.</li>
+    </ul>
 
     <h2>2. Independent Tool &amp; Third-Party Trademarks (Non-Affiliation)</h2>
-    <p>StockistSheet is an independent software utility operated by RigorLabs and is <strong>not affiliated with, endorsed by, sponsored by, or officially connected to</strong> Faire, Shopify, or Etsy. All third-party brand names, product names, and trademarks belong to their respective owners and are referenced solely for descriptive CSV compatibility and user-editable channel fee presets. StockistSheet does not connect to, scrape, or sync live data from any third-party marketplace or e-commerce platform.</p>
+    <p>StockistSheet is an independent software utility operated by ${escHtml(DEFAULT_LEGAL_OPERATOR_NAME)} and is <strong>not affiliated with, endorsed by, sponsored by, or officially connected to</strong> Faire, Shopify, or Etsy. All third-party brand names, product names, and trademarks belong to their respective owners and are referenced solely for descriptive CSV compatibility and user-editable channel fee presets. StockistSheet does not connect to, scrape, or sync live data from any third-party marketplace or e-commerce platform.</p>
 
     <h2>3. Informational Estimates Only — Not Legal, Tax, Accounting, or Financial Advice</h2>
     <ul>
@@ -82,30 +168,26 @@ export function renderTermsPageHtml(): string {
       <li><strong>Local Backups:</strong> Because your data is stored only in your browser&apos;s local storage (<code>localStorage</code> and <code>IndexedDB</code>), you are responsible for keeping your own backups (for example, via JSON or CSV export). Clearing browser data or using the in-app <strong>Clear Local Data</strong> button permanently deletes local data from that browser.</li>
     </ul>
 
-    <h2>5. Free Tier &amp; StockistSheet Pro Studio ($29 One-Time Digital Goods)</h2>
-    <ul>
-      <li><strong>Free Tier:</strong> StockistSheet provides unlimited wholesale margin simulations and buyer-safe PDF line sheet exports for up to 6 SKUs on the Minimal Editorial theme, with a neutral attribution footer (<code>Formatted with StockistSheet — stockistsheet.rigorlabs.dev</code>).</li>
-      <li><strong>Pro Studio One-Time License ($29 USD):</strong> StockistSheet Pro Studio is offered as a <strong>$29 USD one-time purchase</strong>—not a recurring subscription. A Pro Studio license unlocks unlimited SKUs in PDF exports, unbranded PDFs (footer removed), all 3 editorial themes, local Shopify/Etsy CSV import, and matching Buyer Order Form CSV export for a single business or brand operator on your browsers.</li>
-      <li><strong>Checkout &amp; Taxes:</strong> Self-serve checkout is launching shortly; until live checkout is enabled, you may request priority checkout access via <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a> or activate an issued license key locally. Once live self-serve checkout is enabled through an authorized Merchant of Record, applicable sales tax or VAT will be calculated and collected by that Merchant of Record at checkout.</li>
-      <li><strong>14-Day Refund Policy:</strong> If you purchase a StockistSheet Pro Studio license key and experience a technical defect we cannot resolve, or if your license key is unused, you may request a full refund within <strong>14 days of purchase</strong> by emailing <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a> with your order receipt. Nothing in these Terms limits any non-waivable statutory refund or consumer protection rights under applicable law.</li>
-    </ul>
+    ${polarTermsHtml}
 
-    <h2>6. Acceptable Use</h2>
+    <h2>Acceptable Use</h2>
     <p>You agree not to use StockistSheet for unlawful activity, to misrepresent RigorLabs&apos; endorsement of your brand or products, or to attempt to disrupt or abuse the static web infrastructure serving the Service.</p>
 
-    <h2>7. &ldquo;AS-IS&rdquo; and &ldquo;AS-AVAILABLE&rdquo; Warranty Disclaimer</h2>
-    <p style="font-size:13px;color:#524B44;">TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, STOCKISTSHEET AND ALL OUTPUTS GENERATED BY IT ARE PROVIDED <strong>&ldquo;AS IS&rdquo;</strong> AND <strong>&ldquo;AS AVAILABLE&rdquo;</strong>, WITHOUT WARRANTIES OF ANY KIND, WHETHER EXPRESS, IMPLIED, OR STATUTORY, INCLUDING IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, ACCURACY, NON-INFRINGEMENT, OR UNINTERRUPTED AVAILABILITY.</p>
-
-    <h2>8. Limitation of Liability</h2>
-    <p style="font-size:13px;color:#524B44;">TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL RIGORLABS OR ITS OPERATORS BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, EXEMPLARY, OR PUNITIVE DAMAGES, OR ANY LOSS OF PROFITS, REVENUE, BUSINESS OPPORTUNITIES, GOODWILL, OR DATA (INCLUDING PRICING ERRORS, MARGIN SHORTFALLS, DISPUTED BUYER ORDERS, OR LOST LOCAL BROWSER DATA), ARISING OUT OF OR RELATED TO YOUR USE OF STOCKISTSHEET.</p>
-    <p style="font-size:13px;color:#524B44;">TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, RIGORLABS&apos; TOTAL AGGREGATE LIABILITY FOR ALL CLAIMS ARISING OUT OF OR RELATING TO STOCKISTSHEET SHALL NOT EXCEED THE GREATER OF: (A) THE TOTAL AMOUNT YOU ACTUALLY PAID TO RIGORLABS FOR STOCKISTSHEET IN THE TWELVE (12) MONTHS PRECEDING THE EVENT GIVING RISE TO THE CLAIM, OR (B) ZERO U.S. DOLLARS ($0 USD) FOR FREE-TIER USE.</p>
-
-    <h2>9. Changes to These Terms &amp; Contact</h2>
-    <p>RigorLabs may update these Terms from time to time. The updated version will be posted on this page with a revised Effective Date. Continued use of StockistSheet after updates constitutes acceptance of the revised Terms. Questions about these Terms, Pro Studio licensing, or refunds may be sent to <a href="mailto:${SUPPORT_EMAIL}"><strong>${SUPPORT_EMAIL}</strong></a>.</p>`
+    <h2>Changes to These Terms &amp; Contact</h2>
+    <p>${escHtml(DEFAULT_LEGAL_OPERATOR_NAME)} may update these Terms from time to time. The updated version will be posted on this page with a revised Effective Date. Continued use of StockistSheet after updates constitutes acceptance of the revised Terms. Questions about these Terms, Pro Studio licensing, or refunds may be sent to <a href="mailto:${SUPPORT_EMAIL}"><strong>${SUPPORT_EMAIL}</strong></a>.</p>`
   );
 }
 
 export function renderPrivacyPageHtml(justCleared: boolean): string {
+  const polarPrivacyHtml = renderLegalMarkdownToHtml(
+    renderPolarPrivacySection({
+      productName: STOCKISTSHEET_PRODUCT_NAME,
+      subdomain: STOCKISTSHEET_SUBDOMAIN,
+      supportEmail: SUPPORT_EMAIL,
+      operatorName: DEFAULT_LEGAL_OPERATOR_NAME,
+    })
+  );
+
   return wrapLegalShell(
     'Privacy Policy — StockistSheet',
     `<div style="border-radius:8px;border:1px solid #B7D5BF;background:#EAF3EC;padding:14px 16px;color:#1F5132;margin-bottom:16px;">
@@ -130,7 +212,7 @@ export function renderPrivacyPageHtml(justCleared: boolean): string {
     <p>StockistSheet requires no account registration and runs entirely client-side inside your browser:</p>
     <ul>
       <li><strong>Browser <code>IndexedDB</code>:</strong> Stores compressed copies of product photographs and any brand logo you load into StockistSheet (resized locally using your browser&apos;s HTML5 Canvas API).</li>
-      <li><strong>Browser <code>localStorage</code>:</strong> Stores your SKU catalog entries, Unit COGS, wholesale/MSRP pricing, editable channel fee presets, operational ordering details, theme/page-size preferences, and any Pro Studio license key you activate locally.</li>
+      <li><strong>Browser <code>localStorage</code>:</strong> Stores your SKU catalog entries, Unit COGS, wholesale/MSRP pricing, editable channel fee presets, operational ordering details, theme/page-size preferences, and minimal non-personal Pro license entitlement state (<code>rl_ck_license_stockistsheet</code> — zero customer PII).</li>
       <li><strong>Zero Server Uploads:</strong> RigorLabs does <strong>not</strong> upload, receive, cache, inspect, or store your product images, brand logos, SKU lists, COGS, margin calculations, CSV imports, or exported PDF/CSV files on any server.</li>
     </ul>
 
@@ -141,28 +223,19 @@ export function renderPrivacyPageHtml(justCleared: boolean): string {
       <li><strong>No PDF Tracking Pixels:</strong> Exported PDF line sheets (both Free and Pro) contain <strong>zero</strong> embedded tracking pixels, hidden telemetry, or beacon URLs.</li>
     </ul>
 
-    <h2>3. Pro Studio Priority-Access &amp; Support Emails (${SUPPORT_EMAIL})</h2>
-    <p>If you click <strong>Request Priority Checkout Access</strong> or otherwise email <strong>${SUPPORT_EMAIL}</strong>, your own email client sends that message directly to RigorLabs.</p>
-    <ul>
-      <li><strong>What We Receive:</strong> Only the email address and message content you choose to send (such as optional approximate SKU count or wholesale channel context).</li>
-      <li><strong>Purpose Limitation:</strong> We use your email strictly to respond to your inquiry, notify you once one-time $29 Pro Studio checkout is live, or provide Pro license/refund support. We <strong>never</strong> sell your email address and will <strong>not</strong> add you to marketing newsletters without separate explicit opt-in.</li>
-      <li><strong>Retention &amp; Deletion:</strong> Priority-access inquiry emails are deleted within <strong>90 days</strong> after fulfillment (or promptly upon your emailed deletion request), except where basic transaction records must be kept by law for completed purchases.</li>
-    </ul>
+    ${polarPrivacyHtml}
 
-    <h2>4. Static Web Hosting Infrastructure</h2>
-    <p>StockistSheet&apos;s static application files (HTML, CSS, JavaScript, and original sample SVG artwork) are delivered over HTTPS via Cloudflare Pages. Like any standard web host, Cloudflare processes transient network connection metadata (such as IP address and request headers) to deliver files securely and mitigate abuse. RigorLabs does not pair infrastructure logs with your local catalog data or support emails.</p>
-
-    <h2>5. How to Permanently Delete Your Local Data &amp; Privacy Rights</h2>
-    <p>You can wipe all stored local data anytime using the <strong>Clear Local Data</strong> button above or in the header/footer, or via your browser&apos;s Site Data settings. If you have emailed ${SUPPORT_EMAIL} and wish to access, correct, or delete your correspondence under GDPR, CCPA/CPRA, or other applicable laws, email <a href="mailto:${SUPPORT_EMAIL}"><strong>${SUPPORT_EMAIL}</strong></a>. StockistSheet is a B2B utility intended for adult business operators and is not directed to children under 16.</p>`
+    <h2>Static Web Hosting Infrastructure &amp; B2B Scope</h2>
+    <p>StockistSheet&apos;s static application files (HTML, CSS, JavaScript, and original sample SVG artwork) are delivered over HTTPS via Cloudflare Pages. Like any standard web host, Cloudflare processes transient network connection metadata (such as IP address and request headers) to deliver files securely and mitigate abuse. RigorLabs does not pair infrastructure logs with your local catalog data or support emails. StockistSheet is a B2B utility intended for adult business operators and is not directed to children under 16.</p>`
   );
 }
 
 export function renderLicensesPageHtml(): string {
   return wrapLegalShell(
     'Open-Source Software & Font Licenses — StockistSheet',
-    `<p>StockistSheet ships with <strong>zero third-party runtime npm dependencies</strong> in its production browser bundle. All wholesale margin math, strict buyer-safe serialization, RFC-4180 CSV parsing/sanitization, offline license key validation, and PDF 1.4 generation (using built-in Standard-14 PDF fonts: Times, Helvetica, and Courier) are written in pure TypeScript by RigorLabs. Build and test tooling uses strictly permissive open-source licenses (<code>MIT</code> and <code>Apache-2.0</code>), with zero GPL/AGPL/LGPL/SSPL/BUSL packages and zero vulnerable spreadsheet packages.</p>
+    `<p>StockistSheet ships with <strong>zero third-party runtime npm dependencies</strong> in its production browser bundle. All wholesale margin math, strict buyer-safe serialization, RFC-4180 CSV parsing/sanitization, Polar.sh checkout/license UI (<code>checkout-kit</code>), and PDF 1.4 generation (using built-in Standard-14 PDF fonts: Times, Helvetica, and Courier) are written in pure TypeScript by RigorLabs. Build and test tooling uses strictly permissive open-source licenses (<code>MIT</code> and <code>Apache-2.0</code>), with zero GPL/AGPL/LGPL/SSPL/BUSL packages and zero vulnerable spreadsheet packages.</p>
 
-    <h2>Build &amp; Test Toolchain Dependencies</h2>
+    <h2>Vendored &amp; Build/Test Toolchain Dependencies</h2>
     <div class="data-table-wrap">
       <table class="data-table">
         <thead>
@@ -174,6 +247,12 @@ export function renderLicensesPageHtml(): string {
           </tr>
         </thead>
         <tbody>
+          <tr>
+            <td class="font-mono" style="color:#1E1B18;">rigorlabs/checkout-kit</td>
+            <td class="font-mono">vendored (zero-dep)</td>
+            <td style="color:#1F5132;font-weight:600;">MIT</td>
+            <td>RigorLabs — vendored <code>checkout-kit.ts</code>, <code>checkout-kit.css</code>, and <code>legal-templates.ts</code></td>
+          </tr>
           <tr>
             <td class="font-mono" style="color:#1E1B18;">vite</td>
             <td class="font-mono">7.3.8</td>

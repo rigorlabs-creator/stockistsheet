@@ -1,11 +1,12 @@
-import type { ProLicenseRecord, WorkspaceState } from '../domain/types';
+import type { WorkspaceState } from '../domain/types';
 import { createInitialWorkspaceState } from '../domain/sampleCatalog';
 import { createDefaultChannelPresets, DEFAULT_GUARDRAILS } from '../domain/marginEngine';
-import { validateProLicenseKey } from '../domain/licenseKey';
+import { clearLicenseStorage } from '../checkout/checkout-kit';
+import { STOCKISTSHEET_PRODUCT_SLUG } from '../checkout/config';
 import { clearAllLocalMedia } from './localMediaStore';
 
 export const WORKSPACE_STORAGE_KEY = 'stockistsheet.workspace.v1';
-export const PRO_LICENSE_STORAGE_KEY = 'stockistsheet.proLicense.v1';
+export const LEGACY_PRO_LICENSE_STORAGE_KEY = 'stockistsheet.proLicense.v1';
 
 export function loadWorkspaceState(): WorkspaceState {
   if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
@@ -43,44 +44,23 @@ export function saveWorkspaceState(state: WorkspaceState): void {
   }
 }
 
-export function loadProLicense(): ProLicenseRecord | null {
-  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(PRO_LICENSE_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<ProLicenseRecord>;
-    if (typeof parsed.key === 'string' && validateProLicenseKey(parsed.key).valid) {
-      return {
-        key: parsed.key,
-        activatedAtIso: parsed.activatedAtIso ?? new Date().toISOString(),
-      };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-export function saveProLicense(record: ProLicenseRecord | null): void {
-  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return;
-  try {
-    if (record) {
-      window.localStorage.setItem(PRO_LICENSE_STORAGE_KEY, JSON.stringify(record));
-    } else {
-      window.localStorage.removeItem(PRO_LICENSE_STORAGE_KEY);
-    }
-  } catch {
-    // ignore
-  }
-}
-
 /**
- * Permanently wipes BOTH localStorage and IndexedDB for StockistSheet (C2-C9).
+ * Permanently wipes BOTH localStorage (workspace, checkout-kit license, legacy license)
+ * and IndexedDB media for StockistSheet (C2-C9, RIG-35 §3.2).
  */
-export async function clearAllLocalData(): Promise<void> {
-  if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
-    window.localStorage.removeItem(WORKSPACE_STORAGE_KEY);
-    window.localStorage.removeItem(PRO_LICENSE_STORAGE_KEY);
+export async function clearAllLocalData(
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'> | null
+): Promise<void> {
+  const targetStorage =
+    storage !== undefined
+      ? storage
+      : typeof window !== 'undefined' && typeof window.localStorage !== 'undefined'
+        ? window.localStorage
+        : null;
+  if (targetStorage) {
+    targetStorage.removeItem(WORKSPACE_STORAGE_KEY);
+    targetStorage.removeItem(LEGACY_PRO_LICENSE_STORAGE_KEY);
+    clearLicenseStorage(STOCKISTSHEET_PRODUCT_SLUG, targetStorage);
   }
   await clearAllLocalMedia();
 }
