@@ -58,9 +58,15 @@ function renderLegalMarkdownToHtml(markdown: string): string {
       blocks.push(`<h2>${formatLegalInlineMarkdown(line.slice(3))}</h2>`);
     } else if (line.startsWith('### ')) {
       closeList();
-      const headingText = line.slice(4);
-      const idAttr = /refund/i.test(headingText) ? ' id="refunds"' : '';
-      blocks.push(`<h3${idAttr}>${formatLegalInlineMarkdown(headingText)}</h3>`);
+      const rawHeading = line.slice(4);
+      const anchorMatch = rawHeading.match(/\s*\{#([a-z0-9_-]+)\}\s*$/i);
+      const cleanHeading = rawHeading.replace(/\s*\{#[a-z0-9_-]+\}\s*$/i, '').trim();
+      const idAttr = anchorMatch
+        ? ` id="${anchorMatch[1]}"`
+        : /refund/i.test(cleanHeading)
+          ? ' id="refunds"'
+          : '';
+      blocks.push(`<h3${idAttr}>${formatLegalInlineMarkdown(cleanHeading)}</h3>`);
     } else if (line.startsWith('- ')) {
       if (!inList) {
         blocks.push('<ul>');

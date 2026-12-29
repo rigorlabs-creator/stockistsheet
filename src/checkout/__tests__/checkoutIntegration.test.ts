@@ -316,6 +316,8 @@ describe('StockistSheet Shared checkout-kit Integration (RIG-35 / RIG-52)', () =
     expect(termsHtml).toContain('$29 USD');
     expect(termsHtml).toContain('3 active browsers/devices');
     expect(termsHtml).toContain('id="refunds"');
+    expect(termsHtml).not.toContain('{#refunds}');
+    expect(termsHtml).toContain('<h3 id="refunds">4. 14-Day Refund &amp; Statutory Cancellation Policy</h3>');
     expect(termsHtml).toContain('14 calendar days');
     expect(termsHtml).toContain('support@rigorlabs.dev');
     expect(termsHtml).not.toMatch(/\[[^\]]+\]/);
@@ -365,6 +367,8 @@ describe('StockistSheet Shared checkout-kit Integration (RIG-35 / RIG-52)', () =
     const distTerms = fs.readFileSync(path.join(distDir, 'terms.html'), 'utf8');
     expect(distTerms).toContain('Polar Software, Inc.');
     expect(distTerms).toContain('id="refunds"');
+    expect(distTerms).not.toContain('{#refunds}');
+    expect(distTerms).toContain('<h3 id="refunds">4. 14-Day Refund &amp; Statutory Cancellation Policy</h3>');
     expect(distTerms).toContain('RigorLabs (operated by Itamar Shubin)');
     expect(distTerms).not.toMatch(/\[[A-Z0-9 _-]{3,}\]/);
 
